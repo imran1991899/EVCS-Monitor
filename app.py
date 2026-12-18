@@ -139,65 +139,110 @@ with c4:
 tab1, tab2, tab3 = st.tabs(["📊 Summary", "🔌 Bay Details", "🧾 Sessions"])
 
 with tab1:
-    st.subheader("Summary History")
+    st.subheader("Charging Session")
+    
     start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
     if start_col and not sessions_df.empty:
         s_df = sessions_df.copy()
         s_df["_start"] = pd.to_datetime(s_df[start_col], errors="coerce")
-        s_df["_dur"] = pd.to_numeric(s_df[dur_col], errors="coerce") if dur_col else float("nan")
-        s_df["_uid"] = s_df["User_ID"].astype(str) if "User_ID" in s_df.columns else s_df.index.astype(str)
         s_df = s_df.dropna(subset=["_start"])
+        
         if not s_df.empty:
-            gran = st.radio("Group by", ["Hourly", "Daily"], horizontal=True)
-            freq = "60min" if gran == "Hourly" else "D"
-            s_df["_bucket"] = s_df["_start"].dt.floor(freq)
-
-            first_seen = s_df.sort_values("_start").drop_duplicates("_uid")
-            new_cust = first_seen.groupby("_bucket").size()
-            avg_dur_b = s_df.groupby("_bucket")["_dur"].mean()
-
-            full_idx = pd.date_range(s_df["_bucket"].min(), s_df["_bucket"].max(), freq=freq)
-            trend = pd.DataFrame(index=full_idx)
-            trend["New_Customers"] = new_cust.reindex(full_idx).fillna(0)
-            trend["Total_Customers"] = trend["New_Customers"].cumsum()
-            trend["Avg_Duration"] = avg_dur_b.reindex(full_idx)
-            trend = trend.reset_index().rename(columns={"index": "Time"})
-
-            fig = make_subplots(specs=[[{"secondary_y": True}]])
+            max_date = s_df["_start"].max()
+            
+            # Date Range 1: Latest 7 days
+            d1_end = max_date.date()
+            d1_start = (max_date - pd.Timedelta(days=6)).date()
+            
+            # Controls for Date Range 1 and Station
+            filt_col1, filt_col2, filt_col3 = st.columns([2, 2, 1.5], vertical_alignment="bottom")
+            with filt_col1:
+                dr1 = st.date_input("Date Range 1", [d1_start, d1_end], key="date_range_1")
+            with filt_col2:
+                # Default selection option
+                station_options = ["All Stations"]
+                if "Station" in sessions_df.columns:
+                    station_options += sorted(sessions_df["Station"].dropna().unique().tolist())
+                station_sel = st.selectbox("Station", station_options, index=0)
+            with filt_col3:
+                search_btn = st.button("Search", type="primary", use_container_width=True)
+            
+            # Apply date and station filters
+            if isinstance(dr1, (list, tuple)) and len(dr1) == 2:
+                start_dt, end_dt = pd.to_datetime(dr1[0]), pd.to_datetime(dr1[1]) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+                filtered_s_df = s_df[(s_df["_start"] >= start_dt) & (s_df["_start"] <= end_dt)]
+            else:
+                filtered_s_df = s_df
+            
+            if "Station" in filtered_s_df.columns and station_sel != "All Stations":
+                filtered_s_df = filtered_s_df[filtered_s_df["Station"] == station_sel]
+                
+            # Aggregate sessions by hour (00:00 to 23:00)
+            filtered_s_df["_hour"] = filtered_s_df["_start"].dt.hour
+            hourly_counts = filtered_s_df.groupby("_hour").size().reindex(range(24), fill_value=0)
+            
+            # Create hour-interval string labels (00:00 - 01:00, ..., 23:00 - 24:00)
+            hour_labels = [f"{h:02d}:00 - {h+1:02d}:00" for h in range(24)]
+            
+            # Date Range Label for display
+            dr_label = f"{dr1[0].strftime('%Y-%m-%d')} - {dr1[1].strftime('%Y-%m-%d')}" if isinstance(dr1, (list, tuple)) and len(dr1) == 2 else "Selected Period"
+            
+            # Plotly Bar Chart matching the first picture's theme
+            fig = go.Figure()
+            
+            # Primary teal bar matching the first picture
             fig.add_trace(
-                go.Scatter(
-                    x=trend["Time"], y=trend["Total_Customers"],
-                    mode="lines+markers", name="Total Customers",
-                    line=dict(color="#00ff66", width=3),
-                    hovertemplate="%{x|%d %b %Y %H:%M}<br>Total customers: %{y}<extra></extra>",
-                ),
-                secondary_y=False,
+                go.Bar(
+                    x=hour_labels,
+                    y=hourly_counts.values,
+                    name=dr_label,
+                    marker_color="#00A896",
+                    hovertemplate="%{x}<br><b>%{y} sessions</b><extra></extra>",
+                    width=0.45,
+                )
             )
-            fig.add_trace(
-                go.Scatter(
-                    x=trend["Time"], y=trend["Avg_Duration"],
-                    mode="lines+markers", name="Avg. Duration Charge (min)",
-                    line=dict(color="#00c8ff", width=3, dash="dot"),
-                    connectgaps=True,
-                    hovertemplate="%{x|%d %b %Y %H:%M}<br>Avg duration: %{y:.1f} min<extra></extra>",
-                ),
-                secondary_y=True,
-            )
+            
             fig.update_layout(
                 template="plotly_dark",
                 plot_bgcolor="#050505",
                 paper_bgcolor="#050505",
-                legend=dict(orientation="h", y=1.12, x=0),
+                bargap=0.3,
+                legend=dict(
+                    orientation="h",
+                    yanchor="bottom",
+                    y=-0.2,
+                    xanchor="center",
+                    x=0.5,
+                    font=dict(color="#b8ccb8", size=12)
+                ),
+                margin=dict(l=50, r=20, t=20, b=50),
+                height=450,
                 hovermode="x unified",
             )
-            fig.update_xaxes(title_text="Time @ Date", tickformat="%H:%M\n%d %b %Y")
-            fig.update_yaxes(title_text="Total Customers", secondary_y=False)
-            fig.update_yaxes(title_text="Duration Charge (min)", secondary_y=True, showgrid=False)
+            
+            fig.update_xaxes(
+                tickmode="array",
+                tickvals=hour_labels[::2],  # Show every 2 hours to avoid overcrowding
+                tickfont=dict(color="#b8ccb8", size=11),
+                gridcolor="#1a1a1a",
+                showgrid=False,
+            )
+            
+            fig.update_yaxes(
+                tickfont=dict(color="#b8ccb8", size=11),
+                gridcolor="#222222",
+                showgrid=True,
+                zeroline=True,
+                zerolinecolor="#333333",
+            )
+            
             st.plotly_chart(fig, use_container_width=True)
+            
         else:
-            st.info("No valid start times found in Sessions to build the chart.")
+            st.info("No valid session data found to build the charging sessions chart.")
     else:
-        st.info("Sessions sheet has no start-time column (e.g. Start_Charge) to build the chart.")
+        st.info("Sessions sheet has no start-time column to build the charging sessions chart.")
+        
     st.dataframe(summary_df.iloc[::-1], use_container_width=True, hide_index=True)
 
 with tab2:

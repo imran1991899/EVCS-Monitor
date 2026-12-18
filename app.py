@@ -33,6 +33,52 @@ st.markdown("""
         line-height: 1.6;
         margin-top: 0.25rem;
     }
+
+    /* ---- Compact, neon-styled Excel upload box ---- */
+    [data-testid="stFileUploader"] { width: 100%; }
+    [data-testid="stFileUploaderDropzone"] {
+        background-color: #0d140d;
+        border: 1px dashed #00ff66;
+        border-radius: 10px;
+        padding: 6px 10px;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.2s ease;
+    }
+    [data-testid="stFileUploaderDropzone"]:hover {
+        background-color: #122012;
+        border-style: solid;
+        box-shadow: 0 0 8px rgba(0, 255, 102, 0.35);
+    }
+    /* hide the "Drag and drop" text and the "200MB per file" hint */
+    [data-testid="stFileUploaderDropzoneInstructions"] { display: none; }
+    /* Upload button */
+    [data-testid="stFileUploaderDropzone"] button {
+        width: 100%;
+        background-color: transparent;
+        color: #00ff66;
+        border: 1px solid #00ff66;
+        border-radius: 8px;
+        font-weight: 600;
+        padding: 0.35rem 0.9rem;
+    }
+    [data-testid="stFileUploaderDropzone"] button:hover {
+        background-color: #00ff66;
+        color: #050505;
+        border-color: #00ff66;
+    }
+    /* uploaded file chip */
+    [data-testid="stFileUploaderFile"] {
+        background-color: #0d140d;
+        border: 1px solid #1f3a1f;
+        border-radius: 8px;
+        padding: 2px 8px;
+        margin-top: 6px;
+    }
+    [data-testid="stFileUploaderFileName"] { color: #e6ffe6; }
+    [data-testid="stFileUploaderFile"] small { color: #b8ccb8; }
     </style>
 """, unsafe_allow_html=True)
 

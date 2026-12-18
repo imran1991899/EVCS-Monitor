@@ -22,6 +22,13 @@ st.markdown("""
     }
     [data-testid="stMetricValue"] { color: #00ff66; font-weight: 700; }
     [data-testid="stMetricLabel"] { color: #b8ccb8; }
+    .last-updated-value {
+        color: #00ff66;
+        font-weight: 700;
+        font-size: 1.15rem;
+        line-height: 1.6;
+        margin-top: 0.25rem;
+    }
     </style>
 """, unsafe_allow_html=True)
 
@@ -50,7 +57,16 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 c1, c2, c3, c4 = st.columns(4)
 
 with c1:
-    st.metric("Last Updated", str(latest.get("Capture_Timestamp", latest.get("Timestamp", latest.get("Date", "N/A")))))
+    last_updated = str(latest.get("Capture_Timestamp", latest.get("Timestamp", latest.get("Date", "N/A"))))
+    st.markdown(
+        f"""
+        <div data-testid="stMetric">
+            <div data-testid="stMetricLabel">Last Updated</div>
+            <div class="last-updated-value">{last_updated}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 with c2:
     rev_col = next((c for c in ["Est_Total_Charge_RM", "Est_Revenue", "Total_Cost"] if c in sessions_df.columns), None)
     est_rev = pd.to_numeric(sessions_df[rev_col], errors="coerce").sum() if rev_col else 0.0

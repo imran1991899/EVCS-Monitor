@@ -198,6 +198,89 @@ with tab1:
             st.info("No valid start times found in Sessions to build the chart.")
     else:
         st.info("Sessions sheet has no start-time column (e.g. Start_Charge) to build the chart.")
+
+    # --- Pattern chart: Start_Charge (y) vs End_Charge (x), one point per User_ID ---
+    st.subheader("Charging Pattern — Start vs End per User")
+    end_col = next((c for c in ["End_Charge", "End_Time", "End"] if c in sessions_df.columns), None)
+    if start_col and end_col and not sessions_df.empty:
+        p_df = sessions_df.copy()
+        p_df["_start"] = pd.to_datetime(p_df[start_col], errors="coerce")
+        p_df["_end"] = pd.to_datetime(p_df[end_col], errors="coerce")
+        p_df["_dur"] = pd.to_numeric(p_df[dur_col], errors="coerce") if dur_col else float("nan")
+        p_df["_uid"] = p_df["User_ID"].astype(str) if "User_ID" in p_df.columns else p_df.index.astype(str)
+        p_df["_bay"] = p_df["Bay"].astype(str) if "Bay" in p_df.columns else "-"
+        p_df = p_df.dropna(subset=["_start"])
+
+        if not p_df.empty:
+            # Sessions still charging have no End_Charge yet -> use latest capture time as provisional end
+            try:
+                now_ts = pd.to_datetime(last_updated_raw)
+            except Exception:
+                now_ts = pd.NaT
+            if pd.isna(now_ts):
+                now_ts = p_df["_start"].max()
+            ongoing = p_df["_end"].isna()
+            p_df.loc[ongoing, "_end"] = now_ts
+
+            done_df = p_df[~ongoing]
+            live_df = p_df[ongoing]
+
+            dur_min = float(p_df["_dur"].min()) if p_df["_dur"].notna().any() else 0.0
+            dur_max = float(p_df["_dur"].max()) if p_df["_dur"].notna().any() else 1.0
+
+            fig2 = go.Figure()
+            hover = (
+                "<b>%{customdata[0]}</b><br>Bay: %{customdata[1]}"
+                "<br>Start: %{y|%d %b %Y %H:%M:%S}<br>End: %{x|%d %b %Y %H:%M:%S}"
+                "<br>Duration: %{customdata[2]:.1f} min<extra></extra>"
+            )
+            if not done_df.empty:
+                fig2.add_trace(
+                    go.Scatter(
+                        x=done_df["_end"], y=done_df["_start"],
+                        mode="markers", name="Completed",
+                        marker=dict(
+                            size=9, symbol="circle",
+                            color=done_df["_dur"], coloraxis="coloraxis",
+                            line=dict(width=0.5, color="#050505"),
+                        ),
+                        customdata=done_df[["_uid", "_bay", "_dur"]].values,
+                        hovertemplate=hover,
+                    )
+                )
+            if not live_df.empty:
+                fig2.add_trace(
+                    go.Scatter(
+                        x=live_df["_end"], y=live_df["_start"],
+                        mode="markers", name="Still charging (end = last update)",
+                        marker=dict(
+                            size=11, symbol="diamond-open",
+                            color=live_df["_dur"], coloraxis="coloraxis",
+                            line=dict(width=2),
+                        ),
+                        customdata=live_df[["_uid", "_bay", "_dur"]].values,
+                        hovertemplate=hover,
+                    )
+                )
+            fig2.update_layout(
+                template="plotly_dark",
+                plot_bgcolor="#050505",
+                paper_bgcolor="#050505",
+                legend=dict(orientation="h", y=1.12, x=0),
+                coloraxis=dict(
+                    colorscale="Viridis", cmin=dur_min, cmax=dur_max,
+                    colorbar=dict(title="Duration (min)"),
+                ),
+                height=520,
+            )
+            fig2.update_xaxes(title_text="End Charge", tickformat="%H:%M\n%d %b %Y")
+            fig2.update_yaxes(title_text="Start Charge", tickformat="%H:%M\n%d %b %Y")
+            st.plotly_chart(fig2, use_container_width=True)
+        else:
+            st.info("No valid start times found in Sessions to build the pattern chart.")
+    else:
+        st.info("Sessions sheet needs both Start_Charge and End_Charge columns to build the pattern chart.")
+
     st.dataframe(summary_df.iloc[::-1], use_container_width=True, hide_index=True)
 
 with tab2:

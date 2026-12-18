@@ -24,7 +24,13 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-EXCEL_PATH = Path("gentariMonitor/gentari_charging_log.xlsx")
+CANDIDATE_EXCEL_PATHS = [
+    Path("gentariMonitor/gentari_charging_log.xlsx"),
+    Path(__file__).resolve().parent / "gentariMonitor/gentari_charging_log.xlsx",
+    Path(__file__).resolve().parent.parent / "gentari_charging_log.xlsx",
+    Path(__file__).resolve().parent / "gentari_charging_log.xlsx",
+]
+EXCEL_PATH = next((p for p in CANDIDATE_EXCEL_PATHS if p.exists()), CANDIDATE_EXCEL_PATHS[0])
 
 st.title("⚡ Gentari PS KLIA 2 — Live Charging Monitor")
 
@@ -49,15 +55,18 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 c1, c2, c3, c4 = st.columns(4)
 
 with c1:
-    st.metric("Last Updated", str(latest.get("Timestamp", latest.get("Date", "N/A"))))
+    st.metric("Last Updated", str(latest.get("Capture_Timestamp", latest.get("Timestamp", latest.get("Date", "N/A")))))
 with c2:
-    est_rev = pd.to_numeric(sessions_df.get("Est_Revenue", sessions_df.get("Total_Cost", pd.Series(dtype=float))), errors="coerce").sum()
+    rev_col = next((c for c in ["Est_Total_Charge_RM", "Est_Revenue", "Total_Cost"] if c in sessions_df.columns), None)
+    est_rev = pd.to_numeric(sessions_df[rev_col], errors="coerce").sum() if rev_col else 0.0
     st.metric("Total Est. Revenue (RM)", f"{est_rev:,.2f}" if not pd.isna(est_rev) else "0.00")
 with c3:
     total_sessions = len(sessions_df)
     st.metric("Tracked Sessions", f"{total_sessions}")
 with c4:
-    active_count = int((bays_df.iloc[-1:].astype(str).apply(lambda r: r.str.contains("CHARGING", case=False).any(), axis=1)).sum()) if not bays_df.empty else 0
+    active_count = int(latest.get("Charging_Bays", 0)) if not latest.empty and "Charging_Bays" in latest else (
+        int((bays_df.iloc[-1:].astype(str).apply(lambda r: r.str.contains("CHARGING", case=False).any(), axis=1)).sum()) if not bays_df.empty else 0
+    )
     st.metric("Active Charging (Latest)", str(active_count))
 
 # --- Tabs for the 3 Excel Sheets ---

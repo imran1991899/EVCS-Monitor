@@ -68,9 +68,17 @@ with c1:
         unsafe_allow_html=True,
     )
 with c2:
-    rev_col = next((c for c in ["Est_Total_Charge_RM", "Est_Revenue", "Total_Cost"] if c in sessions_df.columns), None)
-    est_rev = pd.to_numeric(sessions_df[rev_col], errors="coerce").sum() if rev_col else 0.0
-    st.metric("Total Est. Revenue (RM)", f"{est_rev:,.2f}" if not pd.isna(est_rev) else "0.00")
+    dur_col = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in sessions_df.columns), None)
+    if dur_col and not sessions_df.empty:
+        dur_series = pd.to_numeric(sessions_df[dur_col], errors="coerce")
+        if "User_ID" in sessions_df.columns:
+            avg_dur = sessions_df.assign(_dur=dur_series).groupby("User_ID", dropna=False)["_dur"].mean().mean()
+        else:
+            avg_dur = dur_series.mean()
+        avg_dur_text = f"{avg_dur:,.1f} min" if not pd.isna(avg_dur) else "0.0 min"
+    else:
+        avg_dur_text = "0.0 min"
+    st.metric("Avg. Duration / Customer", avg_dur_text)
 with c3:
     total_sessions = len(sessions_df)
     st.metric("Total User", f"{total_sessions}")

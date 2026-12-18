@@ -157,7 +157,7 @@ with tab1:
             
             filt_col1, filt_col2, filt_col3 = st.columns([2, 2, 1.5], vertical_alignment="bottom")
             with filt_col1:
-                dr1 = st.date_input("Date Range 1", [default_start, default_end], key="date_range_1")
+                dr1 = st.date_input("Date Range", [default_start, default_end], key="date_range_1")
             with filt_col2:
                 # Default Station set to PS KLIA 2 if present
                 station_options = []

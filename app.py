@@ -157,7 +157,7 @@ with tab1:
             
             filt_col1, filt_col2, filt_col3 = st.columns([2, 2, 1.5], vertical_alignment="bottom")
             with filt_col1:
-                dr1 = st.date_input("Date Range", [default_start, default_end], key="date_range_1")
+                dr1 = st.date_input("Date Range 1", [default_start, default_end], key="date_range_1")
             with filt_col2:
                 # Default Station set to PS KLIA 2 if present
                 station_options = []
@@ -195,15 +195,27 @@ with tab1:
             filtered_s_df["_hour"] = filtered_s_df["_start"].dt.hour
             hourly_counts = filtered_s_df.groupby("_hour").size().reindex(range(24), fill_value=0)
             
+            # Calculation: avg. customer / 1 hour
+            avg_cust_per_hour = total_customers_filtered / 24.0
+            
             hour_labels = [f"{h:02d}:00 - {h+1:02d}:00" for h in range(24)]
             dr_label = f"{dr1[0].strftime('%Y-%m-%d')} - {dr1[1].strftime('%Y-%m-%d')}" if isinstance(dr1, (list, tuple)) and len(dr1) == 2 else "Selected Period"
             
-            # Small text value at the top of the chart showing Total Customer
-            st.markdown(f"<p style='color: #b8ccb8; font-size: 0.9rem; margin-bottom: -5px; font-weight: 500;'>Total Customer: <strong style='color: #00ff66;'>{total_customers_filtered:,}</strong></p>", unsafe_allow_html=True)
+            # Text values above chart
+            st.markdown(
+                f"""
+                <div style='margin-bottom: 12px; line-height: 1.4;'>
+                    <p style='color: #b8ccb8; font-size: 0.9rem; margin: 0; font-weight: 500;'>Total Customer: <strong style='color: #00ff66;'>{total_customers_filtered:,}</strong></p>
+                    <p style='color: #b8ccb8; font-size: 0.85rem; margin: 0; font-weight: 500;'>Avg. Customer / 1 Hour: <strong style='color: #ff9900;'>{avg_cust_per_hour:.1f}</strong></p>
+                </div>
+                """, 
+                unsafe_allow_html=True
+            )
             
             # Plotly Bar Chart
             fig = go.Figure()
             
+            # Charging session bars
             fig.add_trace(
                 go.Bar(
                     x=hour_labels,
@@ -212,6 +224,18 @@ with tab1:
                     marker_color="#00A896",
                     hovertemplate="%{x}<br><b>%{y} sessions</b><extra></extra>",
                     width=0.45,
+                )
+            )
+            
+            # Orange small dashed line for average hourly customers
+            fig.add_trace(
+                go.Scatter(
+                    x=hour_labels,
+                    y=[avg_cust_per_hour] * 24,
+                    mode="lines",
+                    name=f"Avg. Customer / Hour ({avg_cust_per_hour:.1f})",
+                    line=dict(color="#FF9900", width=1.5, dash="dash"),
+                    hovertemplate=f"Avg. Customer / Hour: {avg_cust_per_hour:.1f}<extra></extra>",
                 )
             )
             

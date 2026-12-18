@@ -129,7 +129,7 @@ with c4:
     if active_count == 0 and not bays_df.empty:
         ts_col = next((c for c in ["Capture_Timestamp", "Timestamp", "Date"] if c in bays_df.columns), None)
         latest_bays = bays_df[bays_df[ts_col] == bays_df[ts_col].iloc[-1]] if ts_col else bays_df.iloc[-1:]
-        status_col = next((c for c2 in ["Status", "Bay_Status", "State"] if c in latest_bays.columns), None)
+        status_col = next((c for c in ["Status", "Bay_Status", "State"] if c in latest_bays.columns), None)
         if status_col:
             active_count = int(latest_bays[status_col].astype(str).str.contains(r"\bCHARGING\b", case=False, na=False).sum())
         else:

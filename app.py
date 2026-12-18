@@ -3,6 +3,8 @@ import re
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from pathlib import Path
 
 st.set_page_config(
@@ -85,16 +87,15 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 c1, c2, c3, c4 = st.columns(4)
 
 with c1:
-    last_updated = str(latest.get("Capture_Timestamp", latest.get("Timestamp", latest.get("Date", "N/A"))))
-    st.markdown(
-        f"""
-        <div data-testid="stMetric">
-            <div data-testid="stMetricLabel">Last Updated</div>
-            <div class="last-updated-value">{last_updated}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    last_updated_raw = latest.get("Capture_Timestamp", latest.get("Timestamp", latest.get("Date", "N/A")))
+    try:
+        _ts = pd.to_datetime(last_updated_raw)
+        lu_label = f"Last Updated ({_ts.strftime('%d %b %Y')})"
+        lu_value = _ts.strftime("%H:%M:%S")
+    except Exception:
+        lu_label = "Last Updated"
+        lu_value = str(last_updated_raw)
+    st.metric(lu_label, lu_value)
 with c2:
     dur_col = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in sessions_df.columns), None)
     if dur_col and not sessions_df.empty:
@@ -139,19 +140,64 @@ tab1, tab2, tab3 = st.tabs(["📊 Summary", "🔌 Bay Details", "🧾 Sessions"]
 
 with tab1:
     st.subheader("Summary History")
-    if not summary_df.empty:
-        num_cols = summary_df.select_dtypes(include="number").columns.tolist()
-        if num_cols and summary_df.columns[0] != num_cols[0]:
-            selected_col = st.selectbox("Select metric to chart", num_cols)
-            fig = px.line(
-                summary_df,
-                x=summary_df.columns[0],
-                y=selected_col,
-                template="plotly_dark",
-                color_discrete_sequence=["#00ff66"],
+    start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
+    if start_col and not sessions_df.empty:
+        s_df = sessions_df.copy()
+        s_df["_start"] = pd.to_datetime(s_df[start_col], errors="coerce")
+        s_df["_dur"] = pd.to_numeric(s_df[dur_col], errors="coerce") if dur_col else float("nan")
+        s_df["_uid"] = s_df["User_ID"].astype(str) if "User_ID" in s_df.columns else s_df.index.astype(str)
+        s_df = s_df.dropna(subset=["_start"])
+        if not s_df.empty:
+            gran = st.radio("Group by", ["Hourly", "Daily"], horizontal=True)
+            freq = "60min" if gran == "Hourly" else "D"
+            s_df["_bucket"] = s_df["_start"].dt.floor(freq)
+
+            first_seen = s_df.sort_values("_start").drop_duplicates("_uid")
+            new_cust = first_seen.groupby("_bucket").size()
+            avg_dur_b = s_df.groupby("_bucket")["_dur"].mean()
+
+            full_idx = pd.date_range(s_df["_bucket"].min(), s_df["_bucket"].max(), freq=freq)
+            trend = pd.DataFrame(index=full_idx)
+            trend["New_Customers"] = new_cust.reindex(full_idx).fillna(0)
+            trend["Total_Customers"] = trend["New_Customers"].cumsum()
+            trend["Avg_Duration"] = avg_dur_b.reindex(full_idx)
+            trend = trend.reset_index().rename(columns={"index": "Time"})
+
+            fig = make_subplots(specs=[[{"secondary_y": True}]])
+            fig.add_trace(
+                go.Scatter(
+                    x=trend["Time"], y=trend["Total_Customers"],
+                    mode="lines+markers", name="Total Customers",
+                    line=dict(color="#00ff66", width=3),
+                    hovertemplate="%{x|%d %b %Y %H:%M}<br>Total customers: %{y}<extra></extra>",
+                ),
+                secondary_y=False,
             )
-            fig.update_layout(plot_bgcolor="#050505", paper_bgcolor="#050505")
+            fig.add_trace(
+                go.Scatter(
+                    x=trend["Time"], y=trend["Avg_Duration"],
+                    mode="lines+markers", name="Avg. Duration Charge (min)",
+                    line=dict(color="#00c8ff", width=3, dash="dot"),
+                    connectgaps=True,
+                    hovertemplate="%{x|%d %b %Y %H:%M}<br>Avg duration: %{y:.1f} min<extra></extra>",
+                ),
+                secondary_y=True,
+            )
+            fig.update_layout(
+                template="plotly_dark",
+                plot_bgcolor="#050505",
+                paper_bgcolor="#050505",
+                legend=dict(orientation="h", y=1.12, x=0),
+                hovermode="x unified",
+            )
+            fig.update_xaxes(title_text="Time @ Date", tickformat="%H:%M\n%d %b %Y")
+            fig.update_yaxes(title_text="Total Customers", secondary_y=False)
+            fig.update_yaxes(title_text="Duration Charge (min)", secondary_y=True, showgrid=False)
             st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("No valid start times found in Sessions to build the chart.")
+    else:
+        st.info("Sessions sheet has no start-time column (e.g. Start_Charge) to build the chart.")
     st.dataframe(summary_df.iloc[::-1], use_container_width=True, hide_index=True)
 
 with tab2:

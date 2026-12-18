@@ -1,3 +1,4 @@
+import io
 import re
 import streamlit as st
 import pandas as pd
@@ -37,30 +38,47 @@ EXCEL_PATH = Path(__file__).resolve().parent / "gentari_charging_log.xlsx"
 st.title("⚡ Gentari PS KLIA 2 — Live Charging Monitor")
 
 @st.cache_data(ttl=60)
-def load_excel_data(source):
-    summary = pd.read_excel(source, sheet_name="Summary")
-    bays = pd.read_excel(source, sheet_name="Bay_Details")
-    sessions = pd.read_excel(source, sheet_name="Sessions")
+def load_excel_from_bytes(file_bytes: bytes, file_name: str):
+    bio = io.BytesIO(file_bytes)
+    summary = pd.read_excel(bio, sheet_name="Summary")
+    bio.seek(0)
+    bays = pd.read_excel(bio, sheet_name="Bay_Details")
+    bio.seek(0)
+    sessions = pd.read_excel(bio, sheet_name="Sessions")
+    return summary, bays, sessions
+
+@st.cache_data(ttl=60)
+def load_excel_from_path(path_str: str, mtime: float):
+    path = Path(path_str)
+    summary = pd.read_excel(path, sheet_name="Summary")
+    bays = pd.read_excel(path, sheet_name="Bay_Details")
+    sessions = pd.read_excel(path, sheet_name="Sessions")
     return summary, bays, sessions
 
 ctrl_col1, ctrl_col2 = st.columns([1, 4], vertical_alignment="center")
 with ctrl_col1:
     if st.button("🔄 Refresh Data"):
         st.cache_data.clear()
+        st.rerun()
 with ctrl_col2:
     uploaded_file = st.file_uploader(
         "Upload Excel",
         type=["xlsx", "xls"],
         label_visibility="collapsed",
+        key="manual_excel_uploader",
     )
 
-data_source = uploaded_file if uploaded_file is not None else EXCEL_PATH
-
-if uploaded_file is None and not EXCEL_PATH.exists():
-    st.error(f"Excel file not found at `{EXCEL_PATH}`. Upload `gentari_charging_log.xlsx` to your GitHub repo next to `app.py` or use the Excel upload control above.")
-    st.stop()
-
-summary_df, bays_df, sessions_df = load_excel_data(data_source)
+if uploaded_file is not None:
+    file_bytes = uploaded_file.getvalue()
+    summary_df, bays_df, sessions_df = load_excel_from_bytes(file_bytes, uploaded_file.name)
+    st.caption(f"Source: Manual upload — `{uploaded_file.name}` ({len(sessions_df)} sessions)")
+else:
+    if not EXCEL_PATH.exists():
+        st.error(f"Excel file not found at `{EXCEL_PATH}`. Upload `gentari_charging_log.xlsx` to your GitHub repo next to `app.py` or use the Excel upload control above.")
+        st.stop()
+    mtime = EXCEL_PATH.stat().st_mtime
+    summary_df, bays_df, sessions_df = load_excel_from_path(str(EXCEL_PATH), mtime)
+    st.caption(f"Source: Repo / GitHub file — `{EXCEL_PATH.name}` ({len(sessions_df)} sessions)")
 
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()

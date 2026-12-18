@@ -29,6 +29,7 @@ CANDIDATE_EXCEL_PATHS = [
     Path(__file__).resolve().parent / "gentariMonitor/gentari_charging_log.xlsx",
     Path(__file__).resolve().parent.parent / "gentari_charging_log.xlsx",
     Path(__file__).resolve().parent / "gentari_charging_log.xlsx",
+    Path(r"C:\Users\Admin\Downloads\EVCS Monitor lattop\gentari_charging_log.xlsx"),
 ]
 EXCEL_PATH = next((p for p in CANDIDATE_EXCEL_PATHS if p.exists()), CANDIDATE_EXCEL_PATHS[0])
 

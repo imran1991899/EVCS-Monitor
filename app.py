@@ -6,6 +6,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from pathlib import Path
+from datetime import date
 
 st.set_page_config(
     page_title="Gentari PS KLIA 2 Monitor",
@@ -32,30 +33,77 @@ st.markdown("""
         line-height: 1.6;
         margin-top: 0.25rem;
     }
+
+    /* ---- Multi-line KPI card (Total User) ---- */
     .multi-metric {
         background-color: #0d140d;
         border: 1px solid #00ff66;
         border-radius: 10px;
-        padding: 12px 16px;
-        min-height: 106px;
+        padding: 10px 16px;
+        min-height: 101px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-around;
+        gap: 8px;
+    }
+    .multi-metric .mm-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        flex: 1;
+    }
+    .multi-metric .mm-value { color: #00ff66; font-weight: 700; font-size: 2rem; line-height: 1.2; }
+    .multi-metric .mm-label { color: #b8ccb8; font-size: 0.75rem; margin-top: 4px; white-space: nowrap; }
+
+    /* ---- Compact, neon-styled Excel upload box ---- */
+    [data-testid="stFileUploader"] { width: 100%; }
+    [data-testid="stFileUploaderDropzone"] {
+        background-color: #0d140d;
+        border: none;
+        border-radius: 10px;
+        padding: 0;
+        min-height: 0;
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        box-sizing: border-box;
+        justify-content: center;
+        transition: all 0.2s ease;
     }
-    .multi-metric .mm-item { flex: 1; text-align: center; }
-    .multi-metric .mm-value {
-        color: #00ff66;
-        font-weight: 700;
-        font-size: 2rem;
-        line-height: 1.2;
+    [data-testid="stFileUploaderDropzone"]:hover {
+        background-color: #0d140d;
+        border: none;
+        box-shadow: none;
     }
-    .multi-metric .mm-label {
-        color: #b8ccb8;
-        font-size: 0.8rem;
-        margin-top: 2px;
+    /* hide the "Drag and drop" text and the "200MB per file" hint */
+    [data-testid="stFileUploaderDropzoneInstructions"] { display: none; }
+    /* Upload button */
+    [data-testid="stFileUploaderDropzone"] button {
+        width: 100%;
+        background-color: transparent;
+        color: #9a9a9a;
+        border: 1px solid #90ee90;
+        border-radius: 8px;
+        font-weight: 600;
+        padding: 0.35rem 0.9rem;
     }
+    [data-testid="stFileUploaderDropzone"] button:hover {
+        background-color: #1a1a1a;
+        color: #cfcfcf;
+        border-color: #b6f5b6;
+    }
+    /* uploaded file chip */
+    [data-testid="stFileUploaderFile"] {
+        background-color: #0d140d;
+        border: 1px solid #90ee90;
+        border-radius: 8px;
+        padding: 2px 8px;
+        margin-top: 6px;
+    }
+    [data-testid="stFileUploaderFileName"] { color: #e6ffe6; }
+    [data-testid="stFileUploaderFile"] small { color: #b8ccb8; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -81,9 +129,10 @@ def load_excel_from_path(path_str: str, mtime: float):
     sessions = pd.read_excel(path, sheet_name="Sessions")
     return summary, bays, sessions
 
-ctrl_col1, ctrl_col2 = st.columns([1, 4], vertical_alignment="center")
+# Clean, native, side-by-side button layout
+ctrl_col1, ctrl_col2, ctrl_spacer = st.columns([1.5, 2.5, 8.0], vertical_alignment="center")
 with ctrl_col1:
-    if st.button("🔄 Refresh Data"):
+    if st.button("🔄 Refresh Data", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 with ctrl_col2:
@@ -134,36 +183,24 @@ with c2:
     st.metric("Avg. Duration / Customer", avg_dur_text)
 with c3:
     total_sessions = len(sessions_df)
-    avg_hr_text = "0.0"
-    avg_mo_text = f"{total_sessions:,}"
-    _s_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
-    _e_col = next((c for c in ["End_Charge", "End_Time", "End"] if c in sessions_df.columns), None)
-    if _s_col and total_sessions:
-        _starts = pd.to_datetime(sessions_df[_s_col], errors="coerce").dropna()
-        if not _starts.empty:
-            _t_start = _starts.min()
-            _cands = [_starts.max()]
-            if _e_col:
-                _ends = pd.to_datetime(sessions_df[_e_col], errors="coerce").dropna()
-                if not _ends.empty:
-                    _cands.append(_ends.max())
-            try:
-                _cands.append(pd.to_datetime(last_updated_raw))
-            except Exception:
-                pass
-            _t_end = max(_cands)
-            _hours = max((_t_end - _t_start).total_seconds() / 3600, 1.0)
-            _months = max((_t_end.year - _t_start.year) * 12 + (_t_end.month - _t_start.month) + 1, 1)
-            avg_hr_text = f"{total_sessions / _hours:,.1f}"
-            avg_mo_text = f"{total_sessions / _months:,.0f}"
+    kpi_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
+    avg_hour_text = "N/A"
+    avg_month_text = "N/A"
+    if kpi_start_col and not sessions_df.empty:
+        _kpi_starts = pd.to_datetime(sessions_df[kpi_start_col], errors="coerce").dropna()
+        if not _kpi_starts.empty:
+            n_days = _kpi_starts.dt.normalize().nunique()
+            n_months = _kpi_starts.dt.to_period("M").nunique()
+            avg_hour_text = f"{len(_kpi_starts) / (n_days * 24):.1f}"
+            avg_month_text = f"{len(_kpi_starts) / n_months:,.0f}"
     st.markdown(
         f"""
-<div class="multi-metric">
-<div class="mm-item"><div class="mm-value">{avg_hr_text}</div><div class="mm-label">Avg. Hours :</div></div>
-<div class="mm-item"><div class="mm-value">{avg_mo_text}</div><div class="mm-label">Avg. Month :</div></div>
-<div class="mm-item"><div class="mm-value">{total_sessions}</div><div class="mm-label">Total User :</div></div>
-</div>
-""",
+        <div class="multi-metric">
+            <div class="mm-col"><span class="mm-value">{avg_hour_text}</span><span class="mm-label">Avg. Hours :</span></div>
+            <div class="mm-col"><span class="mm-value">{avg_month_text}</span><span class="mm-label">Avg. Month :</span></div>
+            <div class="mm-col"><span class="mm-value">{total_sessions:,}</span><span class="mm-label">Total User :</span></div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 with c4:
@@ -194,148 +231,146 @@ with c4:
 tab1, tab2, tab3 = st.tabs(["📊 Summary", "🔌 Bay Details", "🧾 Sessions"])
 
 with tab1:
-    st.subheader("Summary History")
+    st.subheader("Charging Session")
+    
     start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
     if start_col and not sessions_df.empty:
         s_df = sessions_df.copy()
         s_df["_start"] = pd.to_datetime(s_df[start_col], errors="coerce")
-        s_df["_dur"] = pd.to_numeric(s_df[dur_col], errors="coerce") if dur_col else float("nan")
-        s_df["_uid"] = s_df["User_ID"].astype(str) if "User_ID" in s_df.columns else s_df.index.astype(str)
         s_df = s_df.dropna(subset=["_start"])
+        
         if not s_df.empty:
-            gran = st.radio("Group by", ["Hourly", "Daily"], horizontal=True)
-            freq = "60min" if gran == "Hourly" else "D"
-            s_df["_bucket"] = s_df["_start"].dt.floor(freq)
-
-            first_seen = s_df.sort_values("_start").drop_duplicates("_uid")
-            new_cust = first_seen.groupby("_bucket").size()
-            avg_dur_b = s_df.groupby("_bucket")["_dur"].mean()
-
-            full_idx = pd.date_range(s_df["_bucket"].min(), s_df["_bucket"].max(), freq=freq)
-            trend = pd.DataFrame(index=full_idx)
-            trend["New_Customers"] = new_cust.reindex(full_idx).fillna(0)
-            trend["Total_Customers"] = trend["New_Customers"].cumsum()
-            trend["Avg_Duration"] = avg_dur_b.reindex(full_idx)
-            trend = trend.reset_index().rename(columns={"index": "Time"})
-
-            fig = make_subplots(specs=[[{"secondary_y": True}]])
+            max_date = s_df["_start"].max()
+            
+            # Default start date: 2026-12-18, default end date: most recent date from data
+            default_start = date(2026, 12, 18)
+            default_end = max_date.date()
+            
+            filt_col1, filt_col2, filt_col3 = st.columns([2, 2, 1.5], vertical_alignment="bottom")
+            with filt_col1:
+                dr1 = st.date_input("Date Range 1", [default_start, default_end], key="date_range_1")
+            with filt_col2:
+                # Default Station set to PS KLIA 2 if present
+                station_options = []
+                if "Station" in sessions_df.columns:
+                    station_options = sorted(sessions_df["Station"].dropna().unique().tolist())
+                if "All Stations" not in station_options:
+                    station_options = ["All Stations"] + station_options
+                
+                # Check for PS KLIA 2 index, fallback to 0
+                default_idx = 0
+                for idx, opt in enumerate(station_options):
+                    if "PS KLIA 2" in str(opt).upper() or "KLIA 2" in str(opt).upper():
+                        default_idx = idx
+                        break
+                
+                station_sel = st.selectbox("Station", station_options, index=default_idx)
+            with filt_col3:
+                search_btn = st.button("Search", type="primary", use_container_width=True)
+            
+            # Filter by date range
+            if isinstance(dr1, (list, tuple)) and len(dr1) == 2:
+                start_dt = pd.to_datetime(dr1[0])
+                end_dt = pd.to_datetime(dr1[1]) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+                filtered_s_df = s_df[(s_df["_start"] >= start_dt) & (s_df["_start"] <= end_dt)]
+            else:
+                filtered_s_df = s_df
+            
+            # Filter by station
+            if "Station" in filtered_s_df.columns and station_sel != "All Stations":
+                filtered_s_df = filtered_s_df[filtered_s_df["Station"] == station_sel]
+                
+            total_customers_filtered = len(filtered_s_df)
+            
+            # Aggregation into hourly sessions (00:00 to 23:00)
+            filtered_s_df["_hour"] = filtered_s_df["_start"].dt.hour
+            hourly_counts = filtered_s_df.groupby("_hour").size().reindex(range(24), fill_value=0)
+            
+            # Calculation: avg. customer / 1 hour
+            avg_cust_per_hour = total_customers_filtered / 24.0
+            
+            hour_labels = [f"{h:02d}:00 - {h+1:02d}:00" for h in range(24)]
+            dr_label = f"{dr1[0].strftime('%Y-%m-%d')} - {dr1[1].strftime('%Y-%m-%d')}" if isinstance(dr1, (list, tuple)) and len(dr1) == 2 else "Selected Period"
+            
+            # Text values above chart
+            st.markdown(
+                f"""
+                <div style='margin-bottom: 12px; line-height: 1.4;'>
+                    <p style='color: #b8ccb8; font-size: 0.9rem; margin: 0; font-weight: 500;'>Total Customer: <strong style='color: #00ff66;'>{total_customers_filtered:,}</strong></p>
+                    <p style='color: #b8ccb8; font-size: 0.85rem; margin: 0; font-weight: 500;'>Avg. Customer / 1 Hour: <strong style='color: #ff9900;'>{avg_cust_per_hour:.1f}</strong></p>
+                </div>
+                """, 
+                unsafe_allow_html=True
+            )
+            
+            # Plotly Bar Chart
+            fig = go.Figure()
+            
+            # Charging session bars
+            fig.add_trace(
+                go.Bar(
+                    x=hour_labels,
+                    y=hourly_counts.values,
+                    name=dr_label,
+                    marker_color="#00A896",
+                    hovertemplate="%{x}<br><b>%{y} sessions</b><extra></extra>",
+                    width=0.45,
+                )
+            )
+            
+            # Orange small dashed line for average hourly customers
             fig.add_trace(
                 go.Scatter(
-                    x=trend["Time"], y=trend["Total_Customers"],
-                    mode="lines+markers", name="Total Customers",
-                    line=dict(color="#00ff66", width=3),
-                    hovertemplate="%{x|%d %b %Y %H:%M}<br>Total customers: %{y}<extra></extra>",
-                ),
-                secondary_y=False,
+                    x=hour_labels,
+                    y=[avg_cust_per_hour] * 24,
+                    mode="lines",
+                    name=f"Avg. Customer / Hour ({avg_cust_per_hour:.1f})",
+                    line=dict(color="#FF9900", width=1.5, dash="dash"),
+                    hovertemplate=f"Avg. Customer / Hour: {avg_cust_per_hour:.1f}<extra></extra>",
+                )
             )
-            fig.add_trace(
-                go.Scatter(
-                    x=trend["Time"], y=trend["Avg_Duration"],
-                    mode="lines+markers", name="Avg. Duration Charge (min)",
-                    line=dict(color="#00c8ff", width=3, dash="dot"),
-                    connectgaps=True,
-                    hovertemplate="%{x|%d %b %Y %H:%M}<br>Avg duration: %{y:.1f} min<extra></extra>",
-                ),
-                secondary_y=True,
-            )
+            
             fig.update_layout(
                 template="plotly_dark",
                 plot_bgcolor="#050505",
                 paper_bgcolor="#050505",
-                legend=dict(orientation="h", y=1.12, x=0),
+                bargap=0.3,
+                legend=dict(
+                    orientation="h",
+                    yanchor="bottom",
+                    y=-0.2,
+                    xanchor="center",
+                    x=0.5,
+                    font=dict(color="#b8ccb8", size=12)
+                ),
+                margin=dict(l=50, r=20, t=10, b=50),
+                height=450,
                 hovermode="x unified",
             )
-            fig.update_xaxes(title_text="Time @ Date", tickformat="%H:%M\n%d %b %Y")
-            fig.update_yaxes(title_text="Total Customers", secondary_y=False)
-            fig.update_yaxes(title_text="Duration Charge (min)", secondary_y=True, showgrid=False)
+            
+            fig.update_xaxes(
+                tickmode="array",
+                tickvals=hour_labels[::2],
+                tickfont=dict(color="#b8ccb8", size=11),
+                gridcolor="#1a1a1a",
+                showgrid=False,
+            )
+            
+            fig.update_yaxes(
+                tickfont=dict(color="#b8ccb8", size=11),
+                gridcolor="#222222",
+                showgrid=True,
+                zeroline=True,
+                zerolinecolor="#333333",
+            )
+            
             st.plotly_chart(fig, use_container_width=True)
+            
         else:
-            st.info("No valid start times found in Sessions to build the chart.")
+            st.info("No valid session data found to build the charging sessions chart.")
     else:
-        st.info("Sessions sheet has no start-time column (e.g. Start_Charge) to build the chart.")
-
-    # --- Pattern chart: Start_Charge (y) vs End_Charge (x), one point per User_ID ---
-    st.subheader("Charging Pattern — Start vs End per User")
-    end_col = next((c for c in ["End_Charge", "End_Time", "End"] if c in sessions_df.columns), None)
-    if start_col and end_col and not sessions_df.empty:
-        p_df = sessions_df.copy()
-        p_df["_start"] = pd.to_datetime(p_df[start_col], errors="coerce")
-        p_df["_end"] = pd.to_datetime(p_df[end_col], errors="coerce")
-        p_df["_dur"] = pd.to_numeric(p_df[dur_col], errors="coerce") if dur_col else float("nan")
-        p_df["_uid"] = p_df["User_ID"].astype(str) if "User_ID" in p_df.columns else p_df.index.astype(str)
-        p_df["_bay"] = p_df["Bay"].astype(str) if "Bay" in p_df.columns else "-"
-        p_df = p_df.dropna(subset=["_start"])
-
-        if not p_df.empty:
-            # Sessions still charging have no End_Charge yet -> use latest capture time as provisional end
-            try:
-                now_ts = pd.to_datetime(last_updated_raw)
-            except Exception:
-                now_ts = pd.NaT
-            if pd.isna(now_ts):
-                now_ts = p_df["_start"].max()
-            ongoing = p_df["_end"].isna()
-            p_df.loc[ongoing, "_end"] = now_ts
-
-            done_df = p_df[~ongoing]
-            live_df = p_df[ongoing]
-
-            dur_min = float(p_df["_dur"].min()) if p_df["_dur"].notna().any() else 0.0
-            dur_max = float(p_df["_dur"].max()) if p_df["_dur"].notna().any() else 1.0
-
-            fig2 = go.Figure()
-            hover = (
-                "<b>%{customdata[0]}</b><br>Bay: %{customdata[1]}"
-                "<br>Start: %{y|%d %b %Y %H:%M:%S}<br>End: %{x|%d %b %Y %H:%M:%S}"
-                "<br>Duration: %{customdata[2]:.1f} min<extra></extra>"
-            )
-            if not done_df.empty:
-                fig2.add_trace(
-                    go.Scatter(
-                        x=done_df["_end"], y=done_df["_start"],
-                        mode="markers", name="Completed",
-                        marker=dict(
-                            size=9, symbol="circle",
-                            color=done_df["_dur"], coloraxis="coloraxis",
-                            line=dict(width=0.5, color="#050505"),
-                        ),
-                        customdata=done_df[["_uid", "_bay", "_dur"]].values,
-                        hovertemplate=hover,
-                    )
-                )
-            if not live_df.empty:
-                fig2.add_trace(
-                    go.Scatter(
-                        x=live_df["_end"], y=live_df["_start"],
-                        mode="markers", name="Still charging (end = last update)",
-                        marker=dict(
-                            size=11, symbol="diamond-open",
-                            color=live_df["_dur"], coloraxis="coloraxis",
-                            line=dict(width=2),
-                        ),
-                        customdata=live_df[["_uid", "_bay", "_dur"]].values,
-                        hovertemplate=hover,
-                    )
-                )
-            fig2.update_layout(
-                template="plotly_dark",
-                plot_bgcolor="#050505",
-                paper_bgcolor="#050505",
-                legend=dict(orientation="h", y=1.12, x=0),
-                coloraxis=dict(
-                    colorscale="Viridis", cmin=dur_min, cmax=dur_max,
-                    colorbar=dict(title="Duration (min)"),
-                ),
-                height=520,
-            )
-            fig2.update_xaxes(title_text="End Charge", tickformat="%H:%M\n%d %b %Y")
-            fig2.update_yaxes(title_text="Start Charge", tickformat="%H:%M\n%d %b %Y")
-            st.plotly_chart(fig2, use_container_width=True)
-        else:
-            st.info("No valid start times found in Sessions to build the pattern chart.")
-    else:
-        st.info("Sessions sheet needs both Start_Charge and End_Charge columns to build the pattern chart.")
-
+        st.info("Sessions sheet has no start-time column to build the charging sessions chart.")
+        
     st.dataframe(summary_df.iloc[::-1], use_container_width=True, hide_index=True)
 
 with tab2:

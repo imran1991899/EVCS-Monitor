@@ -56,7 +56,7 @@ with c2:
     st.metric("Total Est. Revenue (RM)", f"{est_rev:,.2f}" if not pd.isna(est_rev) else "0.00")
 with c3:
     total_sessions = len(sessions_df)
-    st.metric("Tracked Sessions", f"{total_sessions}")
+    st.metric("Total User", f"{total_sessions}")
 with c4:
     active_count = int(latest.get("Charging_Bays", 0)) if not latest.empty and "Charging_Bays" in latest else (
         int((bays_df.iloc[-1:].astype(str).apply(lambda r: r.str.contains("CHARGING", case=False).any(), axis=1)).sum()) if not bays_df.empty else 0

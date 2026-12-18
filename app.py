@@ -38,9 +38,9 @@ st.markdown("""
     [data-testid="stFileUploader"] { width: 100%; }
     [data-testid="stFileUploaderDropzone"] {
         background-color: #0d140d;
-        border: 1px dashed #00ff66;
+        border: none;
         border-radius: 10px;
-        padding: 6px 10px;
+        padding: 0;
         min-height: 0;
         display: flex;
         align-items: center;
@@ -48,9 +48,9 @@ st.markdown("""
         transition: all 0.2s ease;
     }
     [data-testid="stFileUploaderDropzone"]:hover {
-        background-color: #122012;
-        border-style: solid;
-        box-shadow: 0 0 8px rgba(0, 255, 102, 0.35);
+        background-color: #0d140d;
+        border: none;
+        box-shadow: none;
     }
     /* hide the "Drag and drop" text and the "200MB per file" hint */
     [data-testid="stFileUploaderDropzoneInstructions"] { display: none; }
@@ -59,15 +59,15 @@ st.markdown("""
         width: 100%;
         background-color: transparent;
         color: #00ff66;
-        border: 1px solid #00ff66;
+        border: 1px solid #555555;
         border-radius: 8px;
         font-weight: 600;
         padding: 0.35rem 0.9rem;
     }
     [data-testid="stFileUploaderDropzone"] button:hover {
-        background-color: #00ff66;
-        color: #050505;
-        border-color: #00ff66;
+        background-color: #1a1a1a;
+        color: #00ff66;
+        border-color: #888888;
     }
     /* uploaded file chip */
     [data-testid="stFileUploaderFile"] {

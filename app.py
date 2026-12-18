@@ -56,8 +56,11 @@ st.markdown("""
         text-align: center;
         flex: 1;
     }
-    .multi-metric .mm-value { color: #8dffb0; font-weight: 700; font-size: 2rem; line-height: 1.2; }
-    .multi-metric .mm-label { color: #b8ccb8; font-size: 0.75rem; margin-top: 4px; white-space: nowrap; }
+    .multi-metric .mm-value { color: #8dffb0; font-weight: 700; font-size: 2.5rem; line-height: 1.1; }
+    .multi-metric .mm-label { color: #b8ccb8; font-size: 0.8rem; margin-top: 4px; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; }
+    .multi-metric .mm-frac { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.2; }
+    .multi-metric .mm-top { border-bottom: 1px solid #b8ccb8; padding: 0 4px 1px 4px; }
+    .multi-metric .mm-bottom { padding-top: 1px; }
 
     /* ---- Compact, neon-styled Excel upload box ---- */
     [data-testid="stFileUploader"] { width: 100%; }
@@ -196,8 +199,8 @@ with c3:
     st.markdown(
         f"""
         <div class="multi-metric">
-            <div class="mm-col"><span class="mm-value">{avg_hour_text}</span><span class="mm-label">Avg. Hours :</span></div>
-            <div class="mm-col"><span class="mm-value">{avg_month_text}</span><span class="mm-label">Avg. Month :</span></div>
+            <div class="mm-col"><span class="mm-value">{avg_hour_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Hours</span></span>:</span></div>
+            <div class="mm-col"><span class="mm-value">{avg_month_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Month</span></span>:</span></div>
             <div class="mm-col"><span class="mm-value">{total_sessions:,}</span><span class="mm-label">Total User :</span></div>
         </div>
         """,

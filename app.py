@@ -33,6 +33,37 @@ st.markdown("""
         line-height: 1.6;
         margin-top: 0.25rem;
     }
+    /* Compact styling for file uploader to match refresh button */
+    div[data-testid="stFileUploader"] {
+        padding: 0 !important;
+        margin: 0 !important;
+        width: auto !important;
+    }
+    div[data-testid="stFileUploader"] > section {
+        padding: 0px 8px !important;
+        min-height: auto !important;
+        height: 38px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        border: 1px solid rgba(255, 255, 255, 0.2) !important;
+        border-radius: 4px !important;
+        background-color: #1a1a1a !important;
+    }
+    div[data-testid="stFileUploader"] > section:hover {
+        border-color: #00ff66 !important;
+    }
+    div[data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInput"] {
+        display: none !important;
+    }
+    div[data-testid="stFileUploader"] [data-testid="stFileUploaderButton"] {
+        margin: 0 !important;
+        padding: 4px 12px !important;
+        background-color: transparent !important;
+        border: none !important;
+        color: #e6ffe6 !important;
+        font-size: 14px !important;
+    }
     </style>
 """, unsafe_allow_html=True)
 
@@ -58,14 +89,15 @@ def load_excel_from_path(path_str: str, mtime: float):
     sessions = pd.read_excel(path, sheet_name="Sessions")
     return summary, bays, sessions
 
-ctrl_col1, ctrl_col2 = st.columns([1, 4], vertical_alignment="center")
+# Compact controls placed closely side by side
+ctrl_col1, ctrl_col2, ctrl_spacer = st.columns([1.1, 1.4, 8.5], vertical_alignment="center")
 with ctrl_col1:
-    if st.button("🔄 Refresh Data"):
+    if st.button("🔄 Refresh Data", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 with ctrl_col2:
     uploaded_file = st.file_uploader(
-        "Upload Excel",
+        "📤 Upload Excel",
         type=["xlsx", "xls"],
         label_visibility="collapsed",
         key="manual_excel_uploader",

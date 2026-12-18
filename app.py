@@ -58,21 +58,21 @@ st.markdown("""
     [data-testid="stFileUploaderDropzone"] button {
         width: 100%;
         background-color: transparent;
-        color: #00ff66;
-        border: 1px solid #555555;
+        color: #9a9a9a;
+        border: 1px solid #90ee90;
         border-radius: 8px;
         font-weight: 600;
         padding: 0.35rem 0.9rem;
     }
     [data-testid="stFileUploaderDropzone"] button:hover {
         background-color: #1a1a1a;
-        color: #00ff66;
-        border-color: #888888;
+        color: #cfcfcf;
+        border-color: #b6f5b6;
     }
     /* uploaded file chip */
     [data-testid="stFileUploaderFile"] {
         background-color: #0d140d;
-        border: 1px solid #1f3a1f;
+        border: 1px solid #90ee90;
         border-radius: 8px;
         padding: 2px 8px;
         margin-top: 6px;

@@ -6,6 +6,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from pathlib import Path
+from datetime import date
 
 st.set_page_config(
     page_title="Gentari PS KLIA 2 Monitor",
@@ -128,7 +129,7 @@ with c4:
     if active_count == 0 and not bays_df.empty:
         ts_col = next((c for c in ["Capture_Timestamp", "Timestamp", "Date"] if c in bays_df.columns), None)
         latest_bays = bays_df[bays_df[ts_col] == bays_df[ts_col].iloc[-1]] if ts_col else bays_df.iloc[-1:]
-        status_col = next((c for c in ["Status", "Bay_Status", "State"] if c in latest_bays.columns), None)
+        status_col = next((c for c2 in ["Status", "Bay_Status", "State"] if c in latest_bays.columns), None)
         if status_col:
             active_count = int(latest_bays[status_col].astype(str).str.contains(r"\bCHARGING\b", case=False, na=False).sum())
         else:
@@ -150,47 +151,59 @@ with tab1:
         if not s_df.empty:
             max_date = s_df["_start"].max()
             
-            # Date Range 1: Latest 7 days
-            d1_end = max_date.date()
-            d1_start = (max_date - pd.Timedelta(days=6)).date()
+            # Default start date: 2026-12-18, default end date: most recent date from data
+            default_start = date(2026, 12, 18)
+            default_end = max_date.date()
             
-            # Controls for Date Range 1 and Station
             filt_col1, filt_col2, filt_col3 = st.columns([2, 2, 1.5], vertical_alignment="bottom")
             with filt_col1:
-                dr1 = st.date_input("Date Range 1", [d1_start, d1_end], key="date_range_1")
+                dr1 = st.date_input("Date Range 1", [default_start, default_end], key="date_range_1")
             with filt_col2:
-                # Default selection option
-                station_options = ["All Stations"]
+                # Default Station set to PS KLIA 2 if present
+                station_options = []
                 if "Station" in sessions_df.columns:
-                    station_options += sorted(sessions_df["Station"].dropna().unique().tolist())
-                station_sel = st.selectbox("Station", station_options, index=0)
+                    station_options = sorted(sessions_df["Station"].dropna().unique().tolist())
+                if "All Stations" not in station_options:
+                    station_options = ["All Stations"] + station_options
+                
+                # Check for PS KLIA 2 index, fallback to 0
+                default_idx = 0
+                for idx, opt in enumerate(station_options):
+                    if "PS KLIA 2" in str(opt).upper() or "KLIA 2" in str(opt).upper():
+                        default_idx = idx
+                        break
+                
+                station_sel = st.selectbox("Station", station_options, index=default_idx)
             with filt_col3:
                 search_btn = st.button("Search", type="primary", use_container_width=True)
             
-            # Apply date and station filters
+            # Filter by date range
             if isinstance(dr1, (list, tuple)) and len(dr1) == 2:
-                start_dt, end_dt = pd.to_datetime(dr1[0]), pd.to_datetime(dr1[1]) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+                start_dt = pd.to_datetime(dr1[0])
+                end_dt = pd.to_datetime(dr1[1]) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
                 filtered_s_df = s_df[(s_df["_start"] >= start_dt) & (s_df["_start"] <= end_dt)]
             else:
                 filtered_s_df = s_df
             
+            # Filter by station
             if "Station" in filtered_s_df.columns and station_sel != "All Stations":
                 filtered_s_df = filtered_s_df[filtered_s_df["Station"] == station_sel]
                 
-            # Aggregate sessions by hour (00:00 to 23:00)
+            total_customers_filtered = len(filtered_s_df)
+            
+            # Aggregation into hourly sessions (00:00 to 23:00)
             filtered_s_df["_hour"] = filtered_s_df["_start"].dt.hour
             hourly_counts = filtered_s_df.groupby("_hour").size().reindex(range(24), fill_value=0)
             
-            # Create hour-interval string labels (00:00 - 01:00, ..., 23:00 - 24:00)
             hour_labels = [f"{h:02d}:00 - {h+1:02d}:00" for h in range(24)]
-            
-            # Date Range Label for display
             dr_label = f"{dr1[0].strftime('%Y-%m-%d')} - {dr1[1].strftime('%Y-%m-%d')}" if isinstance(dr1, (list, tuple)) and len(dr1) == 2 else "Selected Period"
             
-            # Plotly Bar Chart matching the first picture's theme
+            # Small text value at the top of the chart showing Total Customer
+            st.markdown(f"<p style='color: #b8ccb8; font-size: 0.9rem; margin-bottom: -5px; font-weight: 500;'>Total Customer: <strong style='color: #00ff66;'>{total_customers_filtered:,}</strong></p>", unsafe_allow_html=True)
+            
+            # Plotly Bar Chart
             fig = go.Figure()
             
-            # Primary teal bar matching the first picture
             fig.add_trace(
                 go.Bar(
                     x=hour_labels,
@@ -215,14 +228,14 @@ with tab1:
                     x=0.5,
                     font=dict(color="#b8ccb8", size=12)
                 ),
-                margin=dict(l=50, r=20, t=20, b=50),
+                margin=dict(l=50, r=20, t=10, b=50),
                 height=450,
                 hovermode="x unified",
             )
             
             fig.update_xaxes(
                 tickmode="array",
-                tickvals=hour_labels[::2],  # Show every 2 hours to avoid overcrowding
+                tickvals=hour_labels[::2],
                 tickfont=dict(color="#b8ccb8", size=11),
                 gridcolor="#1a1a1a",
                 showgrid=False,

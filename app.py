@@ -20,11 +20,11 @@ st.markdown("""
     .stApp { background-color: #050505; color: #e6ffe6; }
     [data-testid="stMetric"] {
         background-color: #0d140d;
-        border: 1px solid #00ff66;
+        border: 1px solid #8dffb0;
         border-radius: 10px;
         padding: 12px 16px;
     }
-    [data-testid="stMetricValue"] { color: #00ff66; font-weight: 700; }
+    [data-testid="stMetricValue"] { color: #8dffb0; font-weight: 700; }
     [data-testid="stMetricLabel"] { color: #b8ccb8; }
     .last-updated-value {
         color: #00ff66;
@@ -37,7 +37,7 @@ st.markdown("""
     /* ---- Multi-line KPI card (Total User) ---- */
     .multi-metric {
         background-color: #0d140d;
-        border: 1px solid #00ff66;
+        border: 1px solid #8dffb0;
         border-radius: 10px;
         padding: 10px 16px;
         min-height: 101px;
@@ -56,7 +56,7 @@ st.markdown("""
         text-align: center;
         flex: 1;
     }
-    .multi-metric .mm-value { color: #00ff66; font-weight: 700; font-size: 2rem; line-height: 1.2; }
+    .multi-metric .mm-value { color: #8dffb0; font-weight: 700; font-size: 2rem; line-height: 1.2; }
     .multi-metric .mm-label { color: #b8ccb8; font-size: 0.75rem; margin-top: 4px; white-space: nowrap; }
 
     /* ---- Compact, neon-styled Excel upload box ---- */

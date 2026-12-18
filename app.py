@@ -1,3 +1,4 @@
+import re
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -58,9 +59,27 @@ with c3:
     total_sessions = len(sessions_df)
     st.metric("Total User", f"{total_sessions}")
 with c4:
-    active_count = int(latest.get("Charging_Bays", 0)) if not latest.empty and "Charging_Bays" in latest else (
-        int((bays_df.iloc[-1:].astype(str).apply(lambda r: r.str.contains("CHARGING", case=False).any(), axis=1)).sum()) if not bays_df.empty else 0
-    )
+    active_count = 0
+    if not latest.empty:
+        for col in ["Charging_Bays", "Status_Summary", "Bays_Status"]:
+            if col in latest and pd.notna(latest[col]):
+                m = re.search(r"charging\s*[:\-]?\s*(\d+)", str(latest[col]), flags=re.I)
+                if m:
+                    active_count = int(m.group(1))
+                    break
+                try:
+                    active_count = int(float(latest[col]))
+                    break
+                except (ValueError, TypeError):
+                    pass
+    if active_count == 0 and not bays_df.empty:
+        ts_col = next((c for c in ["Capture_Timestamp", "Timestamp", "Date"] if c in bays_df.columns), None)
+        latest_bays = bays_df[bays_df[ts_col] == bays_df[ts_col].iloc[-1]] if ts_col else bays_df.iloc[-1:]
+        status_col = next((c for c in ["Status", "Bay_Status", "State"] if c in latest_bays.columns), None)
+        if status_col:
+            active_count = int(latest_bays[status_col].astype(str).str.contains(r"\bCHARGING\b", case=False, na=False).sum())
+        else:
+            active_count = int(latest_bays.astype(str).apply(lambda r: r.str.contains(r"\bCHARGING\b", case=False, na=False).any(), axis=1).sum())
     st.metric("Active Charging (Latest)", str(active_count))
 
 # --- Tabs for the 3 Excel Sheets ---

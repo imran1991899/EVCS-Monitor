@@ -34,6 +34,28 @@ st.markdown("""
         margin-top: 0.25rem;
     }
 
+    /* ---- Multi-line KPI card (Total User) ---- */
+    .multi-metric {
+        background-color: #0d140d;
+        border: 1px solid #00ff66;
+        border-radius: 10px;
+        padding: 10px 16px;
+        min-height: 101px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 2px;
+    }
+    .multi-metric .mm-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        line-height: 1.5;
+    }
+    .multi-metric .mm-label { color: #b8ccb8; font-size: 0.9rem; }
+    .multi-metric .mm-value { color: #00ff66; font-weight: 700; font-size: 1.1rem; }
+
     /* ---- Compact, neon-styled Excel upload box ---- */
     [data-testid="stFileUploader"] { width: 100%; }
     [data-testid="stFileUploaderDropzone"] {
@@ -158,7 +180,26 @@ with c2:
     st.metric("Avg. Duration / Customer", avg_dur_text)
 with c3:
     total_sessions = len(sessions_df)
-    st.metric("Total User", f"{total_sessions}")
+    kpi_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
+    avg_hour_text = "N/A"
+    avg_month_text = "N/A"
+    if kpi_start_col and not sessions_df.empty:
+        _kpi_starts = pd.to_datetime(sessions_df[kpi_start_col], errors="coerce").dropna()
+        if not _kpi_starts.empty:
+            n_days = _kpi_starts.dt.normalize().nunique()
+            n_months = _kpi_starts.dt.to_period("M").nunique()
+            avg_hour_text = f"{len(_kpi_starts) / (n_days * 24):.1f}"
+            avg_month_text = f"{len(_kpi_starts) / n_months:,.0f}"
+    st.markdown(
+        f"""
+        <div class="multi-metric">
+            <div class="mm-row"><span class="mm-label">Avg. Hours :</span><span class="mm-value">{avg_hour_text}</span></div>
+            <div class="mm-row"><span class="mm-label">Avg. Month :</span><span class="mm-value">{avg_month_text}</span></div>
+            <div class="mm-row"><span class="mm-label">Total User :</span><span class="mm-value">{total_sessions:,}</span></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 with c4:
     active_count = 0
     if not latest.empty:

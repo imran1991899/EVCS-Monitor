@@ -36,21 +36,31 @@ EXCEL_PATH = Path(__file__).resolve().parent / "gentari_charging_log.xlsx"
 
 st.title("⚡ Gentari PS KLIA 2 — Live Charging Monitor")
 
-if not EXCEL_PATH.exists():
-    st.error(f"Excel file not found at `{EXCEL_PATH}`. Upload `gentari_charging_log.xlsx` to your GitHub repo next to `app.py`.")
-    st.stop()
-
 @st.cache_data(ttl=60)
-def load_excel_data(path: Path):
-    summary = pd.read_excel(path, sheet_name="Summary")
-    bays = pd.read_excel(path, sheet_name="Bay_Details")
-    sessions = pd.read_excel(path, sheet_name="Sessions")
+def load_excel_data(source):
+    summary = pd.read_excel(source, sheet_name="Summary")
+    bays = pd.read_excel(source, sheet_name="Bay_Details")
+    sessions = pd.read_excel(source, sheet_name="Sessions")
     return summary, bays, sessions
 
-if st.button("🔄 Refresh Data"):
-    st.cache_data.clear()
+ctrl_col1, ctrl_col2 = st.columns([1, 4], vertical_alignment="center")
+with ctrl_col1:
+    if st.button("🔄 Refresh Data"):
+        st.cache_data.clear()
+with ctrl_col2:
+    uploaded_file = st.file_uploader(
+        "Upload Excel",
+        type=["xlsx", "xls"],
+        label_visibility="collapsed",
+    )
 
-summary_df, bays_df, sessions_df = load_excel_data(EXCEL_PATH)
+data_source = uploaded_file if uploaded_file is not None else EXCEL_PATH
+
+if uploaded_file is None and not EXCEL_PATH.exists():
+    st.error(f"Excel file not found at `{EXCEL_PATH}`. Upload `gentari_charging_log.xlsx` to your GitHub repo next to `app.py` or use the Excel upload control above.")
+    st.stop()
+
+summary_df, bays_df, sessions_df = load_excel_data(data_source)
 
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()

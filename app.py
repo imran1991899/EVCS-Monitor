@@ -129,8 +129,9 @@ AUTO_REFRESH_SECONDS = 60  # 1 minute
 
 # Sessions shorter than this are not valid (detection glitches / not a real charge) and are ignored everywhere
 MIN_VALID_DURATION_MINS = 3.0
-# Sessions longer than this are also not valid (e.g. a bay left occupied / detection stuck) and are ignored everywhere
-MAX_VALID_DURATION_MINS = 200.0
+# Sessions longer than this are still COUNTED, but their duration is cut at this value
+# (e.g. a charger shown grey in the system while it was still charging)
+MAX_DURATION_CAP_MINS = 50.0
 
 # Remember when this full run started (used by the auto-refresh timer below)
 st.session_state["_last_full_run"] = time.time()
@@ -479,27 +480,29 @@ if uploaded_file is None and AUTO_REFRESH_SECONDS and hasattr(st, "fragment"):
 
     _auto_refresh_tick()
 
-# --- Remove invalid sessions (duration below MIN_VALID_DURATION_MINS or above MAX_VALID_DURATION_MINS) ---
+# --- Remove invalid sessions (duration below MIN_VALID_DURATION_MINS); cap long durations at MAX_DURATION_CAP_MINS ---
 # Done once here, so the KPI cards, the chart and the Sessions table never see them.
 _dur_col_valid = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in sessions_df.columns), None)
 _removed_short_sessions = 0
 _removed_long_sessions = 0
 if _dur_col_valid and not sessions_df.empty:
     _dur_numeric = pd.to_numeric(sessions_df[_dur_col_valid], errors="coerce")
-    _too_long_mask = _dur_numeric > MAX_VALID_DURATION_MINS
     _too_short_mask = ~(_dur_numeric >= MIN_VALID_DURATION_MINS)   # also catches blank / invalid durations
-    _valid_mask = ~_too_short_mask & ~_too_long_mask
     _removed_short_sessions = int(_too_short_mask.sum())
-    _removed_long_sessions = int(_too_long_mask.sum())
-    sessions_df = sessions_df[_valid_mask].copy()
-    # One single line, e.g.  Ignored 7 session(s) longer than 50 min | 206 session(s) shorter than 4 min
+    sessions_df = sessions_df[~_too_short_mask].copy()
+    # Long sessions stay in the data (still counted); only their duration is cut at the cap
+    _dur_kept = pd.to_numeric(sessions_df[_dur_col_valid], errors="coerce")
+    _capped_mask = _dur_kept > MAX_DURATION_CAP_MINS
+    _removed_long_sessions = int(_capped_mask.sum())   # number of sessions whose duration was capped
+    sessions_df[_dur_col_valid] = _dur_kept.clip(upper=MAX_DURATION_CAP_MINS)
+    # One single line, e.g.  Ignored 206 session(s) shorter than 3 min | 7 session(s) duration capped at 50 min
     _ignored_parts = []
-    if _removed_long_sessions:
-        _ignored_parts.append(f"{_removed_long_sessions:,} session(s) longer than {MAX_VALID_DURATION_MINS:g} min")
     if _removed_short_sessions:
-        _ignored_parts.append(f"{_removed_short_sessions:,} session(s) shorter than {MIN_VALID_DURATION_MINS:g} min")
+        _ignored_parts.append(f"Ignored {_removed_short_sessions:,} session(s) shorter than {MIN_VALID_DURATION_MINS:g} min")
+    if _removed_long_sessions:
+        _ignored_parts.append(f"{_removed_long_sessions:,} session(s) duration capped at {MAX_DURATION_CAP_MINS:g} min")
     if _ignored_parts:
-        st.caption("Ignored " + " | ".join(_ignored_parts))
+        st.caption(" | ".join(_ignored_parts))
 
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()

@@ -492,10 +492,14 @@ if _dur_col_valid and not sessions_df.empty:
     _removed_short_sessions = int(_too_short_mask.sum())
     _removed_long_sessions = int(_too_long_mask.sum())
     sessions_df = sessions_df[_valid_mask].copy()
-    if _removed_short_sessions:
-        st.caption(f"Ignored {_removed_short_sessions:,} session(s) shorter than {MIN_VALID_DURATION_MINS:g} min (not counted as valid data).")
+    # One single line, e.g.  Ignored 7 session(s) longer than 50 min | 206 session(s) shorter than 4 min
+    _ignored_parts = []
     if _removed_long_sessions:
-        st.caption(f"Ignored {_removed_long_sessions:,} session(s) longer than {MAX_VALID_DURATION_MINS:g} min (not counted as valid data).")
+        _ignored_parts.append(f"{_removed_long_sessions:,} session(s) longer than {MAX_VALID_DURATION_MINS:g} min")
+    if _removed_short_sessions:
+        _ignored_parts.append(f"{_removed_short_sessions:,} session(s) shorter than {MIN_VALID_DURATION_MINS:g} min")
+    if _ignored_parts:
+        st.caption("Ignored " + " | ".join(_ignored_parts))
 
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()

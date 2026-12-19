@@ -130,7 +130,7 @@ AUTO_REFRESH_SECONDS = 60  # 1 minute
 # Sessions shorter than this are not valid (detection glitches / not a real charge) and are ignored everywhere
 MIN_VALID_DURATION_MINS = 4.0
 # Sessions longer than this are also not valid (e.g. a bay left occupied / detection stuck) and are ignored everywhere
-MAX_VALID_DURATION_MINS = 50.0
+MAX_VALID_DURATION_MINS = 200.0
 
 # Remember when this full run started (used by the auto-refresh timer below)
 st.session_state["_last_full_run"] = time.time()

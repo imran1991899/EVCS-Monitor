@@ -160,6 +160,87 @@ else:
 
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
+
+# ---------------------------------------------------------------------------
+# Shared filter logic: Date Range 1 + Station.
+# The KPI cards (above the tabs) and the chart (inside tab 1) both use these
+# helpers, so every number follows the same filtered data.
+# ---------------------------------------------------------------------------
+DAYS_PER_MONTH = 30            # used to project the hourly rate to a monthly figure
+CAP_HOURS_AT_LAST_UPDATE = True  # today is only partly elapsed -> count hours only up to the last capture
+
+_sess_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
+_valid_sessions = pd.DataFrame()
+if _sess_start_col and not sessions_df.empty:
+    _valid_sessions = sessions_df.copy()
+    _valid_sessions["_start"] = pd.to_datetime(_valid_sessions[_sess_start_col], errors="coerce")
+    _valid_sessions = _valid_sessions.dropna(subset=["_start"])
+
+_station_options = []
+if "Station" in sessions_df.columns:
+    _station_options = sorted(sessions_df["Station"].dropna().unique().tolist())
+if "All Stations" not in _station_options:
+    _station_options = ["All Stations"] + _station_options
+_default_station_idx = 0
+for _i, _opt in enumerate(_station_options):
+    if "PS KLIA 2" in str(_opt).upper() or "KLIA 2" in str(_opt).upper():
+        _default_station_idx = _i
+        break
+
+_default_range_start = date(2026, 12, 18)
+_default_range_end = _valid_sessions["_start"].max().date() if not _valid_sessions.empty else _default_range_start
+
+# Latest data timestamp (Summary capture time, or the latest session start)
+_ts_candidates = []
+if "Capture_Timestamp" in summary_df.columns:
+    _ts_candidates.append(pd.to_datetime(summary_df["Capture_Timestamp"], errors="coerce").max())
+if not _valid_sessions.empty:
+    _ts_candidates.append(_valid_sessions["_start"].max())
+_ts_candidates = [t for t in _ts_candidates if pd.notna(t)]
+_last_data_ts = max(_ts_candidates) if _ts_candidates else None
+
+
+def apply_filters(df, dr, station):
+    """Filter sessions by Date Range (inclusive of the end day) and Station."""
+    if df is None or df.empty or "_start" not in df.columns:
+        return df.copy() if df is not None else pd.DataFrame()
+    out = df
+    if isinstance(dr, (list, tuple)) and len(dr) == 2:
+        s_dt = pd.to_datetime(dr[0])
+        e_dt = pd.to_datetime(dr[1]) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+        out = out[(out["_start"] >= s_dt) & (out["_start"] <= e_dt)]
+    if "Station" in out.columns and station != "All Stations":
+        out = out[out["Station"] == station]
+    return out.copy()
+
+
+def range_hours(dr):
+    """Hours covered by the selected range (end capped at the last captured time)."""
+    if isinstance(dr, (list, tuple)) and len(dr) == 2:
+        r_start = pd.to_datetime(dr[0])
+        r_end = pd.to_datetime(dr[1]) + pd.Timedelta(days=1)
+    elif not _valid_sessions.empty:
+        r_start = _valid_sessions["_start"].min().normalize()
+        r_end = _valid_sessions["_start"].max().normalize() + pd.Timedelta(days=1)
+    else:
+        return 0.0
+    if CAP_HOURS_AT_LAST_UPDATE and _last_data_ts is not None and _last_data_ts < r_end:
+        r_end = _last_data_ts
+    return max((r_end - r_start).total_seconds() / 3600.0, 0.0)
+
+
+# Current widget values (Streamlit keeps them in session_state between reruns)
+_sel_dr = st.session_state.get("date_range_1", [_default_range_start, _default_range_end])
+_sel_station = st.session_state.get("station_sel", _station_options[_default_station_idx])
+if _sel_station not in _station_options:
+    _sel_station = _station_options[_default_station_idx]
+
+kpi_sessions_df = apply_filters(_valid_sessions, _sel_dr, _sel_station) if not _valid_sessions.empty else sessions_df.iloc[0:0]
+kpi_hours = range_hours(_sel_dr)
+kpi_total_users = len(kpi_sessions_df)
+kpi_avg_per_hour = (kpi_total_users / kpi_hours) if kpi_hours > 0 else None   # users per real hour
+kpi_avg_per_month = (kpi_avg_per_hour * 24 * DAYS_PER_MONTH) if kpi_avg_per_hour is not None else None
+
 c1, c2, c3, c4 = st.columns(4)
 
 with c1:
@@ -173,11 +254,11 @@ with c1:
         lu_value = str(last_updated_raw)
     st.metric(lu_label, lu_value)
 with c2:
-    dur_col = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in sessions_df.columns), None)
-    if dur_col and not sessions_df.empty:
-        dur_series = pd.to_numeric(sessions_df[dur_col], errors="coerce")
-        if "User_ID" in sessions_df.columns:
-            avg_dur = sessions_df.assign(_dur=dur_series).groupby("User_ID", dropna=False)["_dur"].mean().mean()
+    dur_col = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in kpi_sessions_df.columns), None)
+    if dur_col and not kpi_sessions_df.empty:
+        dur_series = pd.to_numeric(kpi_sessions_df[dur_col], errors="coerce")
+        if "User_ID" in kpi_sessions_df.columns:
+            avg_dur = kpi_sessions_df.assign(_dur=dur_series).groupby("User_ID", dropna=False)["_dur"].mean().mean()
         else:
             avg_dur = dur_series.mean()
         avg_dur_text = f"{avg_dur:,.1f} min" if not pd.isna(avg_dur) else "0.0 min"
@@ -185,17 +266,9 @@ with c2:
         avg_dur_text = "0.0 min"
     st.metric("Avg. Duration / Customer", avg_dur_text)
 with c3:
-    total_sessions = len(sessions_df)
-    kpi_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
-    avg_hour_text = "N/A"
-    avg_month_text = "N/A"
-    if kpi_start_col and not sessions_df.empty:
-        _kpi_starts = pd.to_datetime(sessions_df[kpi_start_col], errors="coerce").dropna()
-        if not _kpi_starts.empty:
-            n_days = _kpi_starts.dt.normalize().nunique()
-            n_months = _kpi_starts.dt.to_period("M").nunique()
-            avg_hour_text = f"{len(_kpi_starts) / (n_days * 24):.1f}"
-            avg_month_text = f"{len(_kpi_starts) / n_months:,.0f}"
+    total_sessions = kpi_total_users
+    avg_hour_text = f"{kpi_avg_per_hour:.1f}" if kpi_avg_per_hour is not None else "N/A"
+    avg_month_text = f"{kpi_avg_per_month:,.0f}" if kpi_avg_per_month is not None else "N/A"
     st.markdown(
         f"""
         <div class="multi-metric">
@@ -246,51 +319,32 @@ with tab1:
             max_date = s_df["_start"].max()
             
             # Default start date: 2026-12-18, default end date: most recent date from data
-            default_start = date(2026, 12, 18)
-            default_end = max_date.date()
             
             filt_col1, filt_col2, filt_col3 = st.columns([2, 2, 1.5], vertical_alignment="bottom")
             with filt_col1:
-                dr1 = st.date_input("Date Range 1", [default_start, default_end], key="date_range_1")
+                dr1 = st.date_input("Date Range 1", [_default_range_start, _default_range_end], key="date_range_1")
             with filt_col2:
                 # Default Station set to PS KLIA 2 if present
-                station_options = []
-                if "Station" in sessions_df.columns:
-                    station_options = sorted(sessions_df["Station"].dropna().unique().tolist())
-                if "All Stations" not in station_options:
-                    station_options = ["All Stations"] + station_options
-                
-                # Check for PS KLIA 2 index, fallback to 0
-                default_idx = 0
-                for idx, opt in enumerate(station_options):
-                    if "PS KLIA 2" in str(opt).upper() or "KLIA 2" in str(opt).upper():
-                        default_idx = idx
-                        break
-                
-                station_sel = st.selectbox("Station", station_options, index=default_idx)
+                station_options = _station_options
+                default_idx = _default_station_idx
+                station_sel = st.selectbox("Station", station_options, index=default_idx, key="station_sel")
             with filt_col3:
                 search_btn = st.button("Search", type="primary", use_container_width=True)
             
             # Filter by date range
-            if isinstance(dr1, (list, tuple)) and len(dr1) == 2:
-                start_dt = pd.to_datetime(dr1[0])
-                end_dt = pd.to_datetime(dr1[1]) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
-                filtered_s_df = s_df[(s_df["_start"] >= start_dt) & (s_df["_start"] <= end_dt)]
-            else:
-                filtered_s_df = s_df
-            
-            # Filter by station
-            if "Station" in filtered_s_df.columns and station_sel != "All Stations":
-                filtered_s_df = filtered_s_df[filtered_s_df["Station"] == station_sel]
-                
+            # (same helper as the KPI cards, so all numbers match)
+            filtered_s_df = apply_filters(s_df, dr1, station_sel)
             total_customers_filtered = len(filtered_s_df)
             
             # Aggregation into hourly sessions (00:00 to 23:00)
             filtered_s_df["_hour"] = filtered_s_df["_start"].dt.hour
             hourly_counts = filtered_s_df.groupby("_hour").size().reindex(range(24), fill_value=0)
             
-            # Calculation: avg. customer / 1 hour
-            avg_cust_per_hour = total_customers_filtered / 24.0
+            # Avg. customer / 1 hour = total / real hours in range (same value as the KPI card)
+            _chart_hours = range_hours(dr1)
+            avg_cust_per_hour = (total_customers_filtered / _chart_hours) if _chart_hours > 0 else 0.0
+            # Dashed line = average height of the 24 bars (total / 24 hour-slots)
+            avg_per_slot = total_customers_filtered / 24.0
             
             hour_labels = [f"{h:02d}:00 - {h+1:02d}:00" for h in range(24)]
             dr_label = f"{dr1[0].strftime('%Y-%m-%d')} - {dr1[1].strftime('%Y-%m-%d')}" if isinstance(dr1, (list, tuple)) and len(dr1) == 2 else "Selected Period"
@@ -325,11 +379,11 @@ with tab1:
             fig.add_trace(
                 go.Scatter(
                     x=hour_labels,
-                    y=[avg_cust_per_hour] * 24,
+                    y=[avg_per_slot] * 24,
                     mode="lines",
-                    name=f"Avg. Customer / Hour ({avg_cust_per_hour:.1f})",
+                    name=f"Avg. per hour slot ({avg_per_slot:.1f})",
                     line=dict(color="#FF9900", width=1.5, dash="dash"),
-                    hovertemplate=f"Avg. Customer / Hour: {avg_cust_per_hour:.1f}<extra></extra>",
+                    hovertemplate=f"Avg. per hour slot: {avg_per_slot:.1f}<extra></extra>",
                 )
             )
             

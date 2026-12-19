@@ -168,7 +168,7 @@ def load_excel_from_path(path_str: str, mtime: float):
 NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
 NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
 NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
-NEWS_SCROLL_SPEED = 85       # text speed in pixels per second (bigger = faster, smaller = slower)
+NEWS_SCROLL_SPEED = 55       # text speed in pixels per second (bigger = faster, smaller = slower)
 
 
 def _news_tag(title: str) -> str:
@@ -302,20 +302,23 @@ def render_news_box(station: str) -> None:
 
     page = """
 <style>
-  html, body { margin: 0; padding: 0; background: transparent; font-family: "Source Sans Pro", sans-serif; }
-  .box { display: flex; align-items: center; gap: 10px; height: 38px; box-sizing: border-box; padding: 0 8px 0 12px;
-         background: #1a0a10; border: 1px solid #a3294a; border-radius: 8px; color: #f3e9ec; font-size: 14px; }
+  @import url('https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&display=swap');
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: transparent;
+               font-family: "Source Sans Pro", "Source Sans 3", "Source Sans", sans-serif; font-size: 14px; font-weight: 400;
+               color: #fafafa; -webkit-font-smoothing: antialiased; }
+  .box { display: flex; align-items: center; gap: 10px; height: 100%; box-sizing: border-box; padding: 0 8px 0 12px;
+         background: #1a0a10; border: 1px solid #a3294a; border-radius: 8px; color: inherit; }
   .label { white-space: nowrap; font-weight: 600; color: #ffffff; }
   .vp { flex: 1; overflow: hidden; white-space: nowrap; }
   .tx { display: inline-block; will-change: transform; }
   .tx.scroll { padding-left: 100%; animation: mv linear infinite; }
   .box:hover .tx.scroll { animation-play-state: paused; }
   @keyframes mv { from { transform: translateX(0); } to { transform: translateX(-100%); } }
-  .it { color: #f3e9ec; text-decoration: none; }
+  .it { color: inherit; text-decoration: none; }
   a.it:hover { text-decoration: underline; color: #ffffff; }
   .sep { margin: 0 14px; color: #a3294a; }
-  .cp { cursor: pointer; background: transparent; color: #f3e9ec; border: 1px solid #a3294a; border-radius: 6px;
-        font-size: 12px; padding: 3px 9px; white-space: nowrap; }
+  .cp { cursor: pointer; background: transparent; color: inherit; border: 1px solid #a3294a; border-radius: 6px;
+        font-family: inherit; font-weight: 400; font-size: 12px; padding: 3px 9px; white-space: nowrap; }
   .cp:hover { background: #2a1219; }
 </style>
 <div class="box">
@@ -326,6 +329,32 @@ def render_news_box(station: str) -> None:
 <script>
   var COPY_TEXT = __COPY__;
   var vp = document.getElementById('vp'), tx = document.getElementById('tx'), cp = document.getElementById('cp');
+
+  // Match the app theme: copy font family / size / colour from the Streamlit buttons, and load the same @font-face rules
+  (function syncTheme() {
+    try {
+      var pdoc = window.parent.document;
+      var ref = pdoc.querySelector('[data-testid="stButton"] button') || pdoc.querySelector('button');
+      if (ref) {
+        var cs = window.parent.getComputedStyle(ref);
+        document.body.style.fontFamily = cs.fontFamily + ', "Source Sans 3", "Source Sans Pro", sans-serif';
+        document.body.style.fontSize = cs.fontSize;
+        document.body.style.fontWeight = cs.fontWeight;
+        document.body.style.color = cs.color;
+      }
+      var css = '';
+      for (var i = 0; i < pdoc.styleSheets.length; i++) {
+        try {
+          var rules = pdoc.styleSheets[i].cssRules;
+          for (var j = 0; j < rules.length; j++) {
+            if (rules[j].type === 5) { css += rules[j].cssText + '\\n'; }   // @font-face
+          }
+        } catch (e) {}
+      }
+      if (css) { var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st); }
+    } catch (e) {}
+  })();
+
   function setup() {
     tx.classList.remove('scroll');
     if (tx.scrollWidth > vp.clientWidth) {
@@ -349,6 +378,7 @@ def render_news_box(station: str) -> None:
     setTimeout(function () { cp.textContent = 'Copy'; }, 1500);
   });
   window.addEventListener('load', setup);
+  if (document.fonts && document.fonts.ready) { document.fonts.ready.then(setup); }
   window.addEventListener('resize', setup);
   setup();
 </script>
@@ -359,7 +389,7 @@ def render_news_box(station: str) -> None:
         .replace("__COPY__", json.dumps(copy_text).replace("</", "<\\/"))
         .replace("__SPEED__", str(max(float(NEWS_SCROLL_SPEED), 1.0)))
     )
-    components.html(page, height=44)
+    components.html(page, height=40)   # same height as the Refresh / Upload buttons
 
 
 # Clean, native, side-by-side button layout

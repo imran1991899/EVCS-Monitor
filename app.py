@@ -133,7 +133,15 @@ MIN_VALID_DURATION_MINS = 4.0
 # Remember when this full run started (used by the auto-refresh timer below)
 st.session_state["_last_full_run"] = time.time()
 
-st.title("⚡ Gentari PS KLIA 2 — Live Charging Monitor")
+# Title follows the selected Station (filled in again below, once the station list is known)
+def _page_title(station: str) -> str:
+    # "All Stations" is shown without the word Gentari
+    name = station if station == "All Stations" else f"Gentari {station}"
+    return f"⚡ {name} — Live Charging Monitor"
+
+
+_title_slot = st.empty()
+_title_slot.title(_page_title(st.session_state.get("station_sel", "PS KLIA 2")))
 
 @st.cache_data(ttl=60)
 def load_excel_from_bytes(file_bytes: bytes, file_name: str):
@@ -570,6 +578,8 @@ _sel_dr = st.session_state.get("date_range_1", [_default_range_start, _default_r
 _sel_station = st.session_state.get("station_sel", _station_options[_default_station_idx])
 if _sel_station not in _station_options:
     _sel_station = _station_options[_default_station_idx]
+
+_title_slot.title(_page_title(_sel_station))
 
 # News bar (top row, right of the Upload button) - follows the selected Station
 with ctrl_spacer:

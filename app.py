@@ -169,7 +169,7 @@ NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
 NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
 NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
 NEWS_SCROLL_SPEED = 55       # text speed in pixels per second (bigger = faster, smaller = slower)
-NEWS_FONT_SIZE = 0           # text size in px for the news bar (e.g. 13, 14, 16). 0 = same size as the app buttons
+NEWS_FONT_SIZE = 12          # text size in px for the news bar (e.g. 11, 12, 13, 14). 0 = same size as the app buttons
 
 
 def _news_tag(title: str) -> str:
@@ -319,7 +319,7 @@ def render_news_box(station: str) -> None:
   a.it:hover { text-decoration: underline; color: #ffffff; }
   .sep { margin: 0 14px; color: #a3294a; }
   .cp { cursor: pointer; background: transparent; color: inherit; border: 1px solid #a3294a; border-radius: 6px;
-        font-family: inherit; font-weight: 400; font-size: 12px; padding: 3px 9px; white-space: nowrap; }
+        font-family: inherit; font-weight: 400; font-size: 0.9em; padding: 3px 9px; white-space: nowrap; }
   .cp:hover { background: #2a1219; }
 </style>
 <div class="box">

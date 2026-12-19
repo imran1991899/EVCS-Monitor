@@ -128,7 +128,7 @@ LOCAL_EXCEL_PATH = Path(r"C:\Users\Hello\Documents\pythonTEST\gentari_charging_l
 AUTO_REFRESH_SECONDS = 60  # 1 minute
 
 # Sessions shorter than this are not valid (detection glitches / not a real charge) and are ignored everywhere
-MIN_VALID_DURATION_MINS = 3.0
+MIN_VALID_DURATION_MINS = 4.0
 
 # Remember when this full run started (used by the auto-refresh timer below)
 st.session_state["_last_full_run"] = time.time()
@@ -179,7 +179,7 @@ def load_excel_from_path(path_str: str, mtime: float):
 NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
 NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
 NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
-NEWS_SCROLL_SPEED = 80       # text speed in pixels per second (bigger = faster, smaller = slower)
+NEWS_SCROLL_SPEED = 55       # text speed in pixels per second (bigger = faster, smaller = slower)
 NEWS_FONT_SIZE = 12          # text size in px for the news bar (e.g. 11, 12, 13, 14). 0 = same size as the app buttons
 
 
@@ -323,9 +323,9 @@ def render_news_box(station: str) -> None:
   .label { white-space: nowrap; font-weight: 600; color: #ffffff; }
   .vp { flex: 1; overflow: hidden; white-space: nowrap; }
   .tx { display: inline-block; will-change: transform; }
-  .tx.scroll { padding-left: 100%; animation: mv linear infinite; }
+  .tx.scroll { animation: mv linear infinite; }
   .box:hover .tx.scroll { animation-play-state: paused; }
-  @keyframes mv { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+  @keyframes mv { from { transform: translateX(0); } to { transform: translateX(var(--shift, -100%)); } }
   .it { color: inherit; text-decoration: none; }
   a.it:hover { text-decoration: underline; color: #ffffff; }
   .sep { margin: 0 14px; color: #a3294a; }
@@ -340,6 +340,7 @@ def render_news_box(station: str) -> None:
 </div>
 <script>
   var COPY_TEXT = __COPY__;
+  var BASE_HTML = __LINKSJSON__;
   var vp = document.getElementById('vp'), tx = document.getElementById('tx'), cp = document.getElementById('cp');
 
   // Match the app theme: copy font family / size / colour from the Streamlit buttons, and load the same @font-face rules
@@ -372,10 +373,16 @@ def render_news_box(station: str) -> None:
 
   function setup() {
     tx.classList.remove('scroll');
+    tx.innerHTML = '<span class="seg">' + BASE_HTML + '</span>';
     if (tx.scrollWidth > vp.clientWidth) {
-      var total = tx.scrollWidth + vp.clientWidth;
+      // Long text: repeat it with a "|" separator at the end, so the last headline is followed
+      // straight away by the first one (no big empty gap) and the loop is seamless.
+      var seg = '<span class="seg">' + BASE_HTML + '<span class="sep">|</span></span>';
+      tx.innerHTML = seg + seg;
+      var oneWidth = tx.firstChild.getBoundingClientRect().width;
+      tx.style.setProperty('--shift', '-' + oneWidth + 'px');
       tx.classList.add('scroll');
-      tx.style.animationDuration = Math.max(total / __SPEED__, 12) + 's';
+      tx.style.animationDuration = Math.max(oneWidth / __SPEED__, 10) + 's';
     }
   }
   function fallbackCopy(t) {
@@ -400,6 +407,7 @@ def render_news_box(station: str) -> None:
 """
     page = (
         page.replace("__LABEL__", html.escape(label))
+        .replace("__LINKSJSON__", json.dumps(links_html).replace("</", "<\\/"))
         .replace("__LINKS__", links_html)
         .replace("__COPY__", json.dumps(copy_text).replace("</", "<\\/"))
         .replace("__SPEED__", str(max(float(NEWS_SCROLL_SPEED), 1.0)))

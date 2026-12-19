@@ -115,6 +115,9 @@ st.markdown("""
     }
     [data-testid="stFileUploaderFileName"] { color: #e6ffe6; }
     [data-testid="stFileUploaderFile"] small { color: #b8ccb8; }
+
+    /* ---- Page title size (default is about 2.75rem). Change 2rem to make it bigger / smaller ---- */
+    .stApp h1, [data-testid="stHeading"] h1 { font-size: 2rem !important; line-height: 1.25 !important; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -168,7 +171,7 @@ def load_excel_from_path(path_str: str, mtime: float):
 NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
 NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
 NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
-NEWS_SCROLL_SPEED = 80       # text speed in pixels per second (bigger = faster, smaller = slower)
+NEWS_SCROLL_SPEED = 55       # text speed in pixels per second (bigger = faster, smaller = slower)
 NEWS_FONT_SIZE = 12          # text size in px for the news bar (e.g. 11, 12, 13, 14). 0 = same size as the app buttons
 
 

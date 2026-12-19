@@ -1,12 +1,13 @@
 import io
 import re
+import time
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from pathlib import Path
-from datetime import date
+from datetime import date, datetime
 
 st.set_page_config(
     page_title="Gentari PS KLIA 2 Monitor",
@@ -112,6 +113,13 @@ st.markdown("""
 
 EXCEL_PATH = Path(__file__).resolve().parent / "gentari_charging_log.xlsx"
 
+# Auto-sync: local file written by capture_gentari.py (works when the dashboard runs on that PC)
+LOCAL_EXCEL_PATH = Path(r"C:\Users\Hello\Documents\pythonTEST\gentari_charging_log.xlsx")
+AUTO_REFRESH_SECONDS = 60  # 1 minute
+
+# Remember when this full run started (used by the auto-refresh timer below)
+st.session_state["_last_full_run"] = time.time()
+
 st.title("⚡ Gentari PS KLIA 2 — Live Charging Monitor")
 
 @st.cache_data(ttl=60)
@@ -127,10 +135,22 @@ def load_excel_from_bytes(file_bytes: bytes, file_name: str):
 @st.cache_data(ttl=60)
 def load_excel_from_path(path_str: str, mtime: float):
     path = Path(path_str)
-    summary = pd.read_excel(path, sheet_name="Summary")
-    bays = pd.read_excel(path, sheet_name="Bay_Details")
-    sessions = pd.read_excel(path, sheet_name="Sessions")
-    return summary, bays, sessions
+    # Read the bytes first (and retry) in case the capture script is saving the file right now
+    last_exc = None
+    for _ in range(3):
+        try:
+            file_bytes = path.read_bytes()
+            bio = io.BytesIO(file_bytes)
+            summary = pd.read_excel(bio, sheet_name="Summary")
+            bio.seek(0)
+            bays = pd.read_excel(bio, sheet_name="Bay_Details")
+            bio.seek(0)
+            sessions = pd.read_excel(bio, sheet_name="Sessions")
+            return summary, bays, sessions
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(1.0)
+    raise last_exc
 
 # Clean, native, side-by-side button layout
 ctrl_col1, ctrl_col2, ctrl_spacer = st.columns([1.5, 2.5, 8.0], vertical_alignment="center")
@@ -151,12 +171,47 @@ if uploaded_file is not None:
     summary_df, bays_df, sessions_df = load_excel_from_bytes(file_bytes, uploaded_file.name)
     st.caption(f"Source: Manual upload — `{uploaded_file.name}` ({len(sessions_df)} sessions)")
 else:
-    if not EXCEL_PATH.exists():
-        st.error(f"Excel file not found at `{EXCEL_PATH}`. Upload `gentari_charging_log.xlsx` to your GitHub repo next to `app.py` or use the Excel upload control above.")
-        st.stop()
-    mtime = EXCEL_PATH.stat().st_mtime
-    summary_df, bays_df, sessions_df = load_excel_from_path(str(EXCEL_PATH), mtime)
-    st.caption(f"Source: Repo / GitHub file — `{EXCEL_PATH.name}` ({len(sessions_df)} sessions)")
+    summary_df = None
+
+    # 1) Auto-sync from the local PC path (re-read every minute)
+    try:
+        _local_ok = LOCAL_EXCEL_PATH.exists()
+    except Exception:
+        _local_ok = False
+    if _local_ok:
+        try:
+            _local_stat = LOCAL_EXCEL_PATH.stat()
+            summary_df, bays_df, sessions_df = load_excel_from_path(str(LOCAL_EXCEL_PATH), _local_stat.st_mtime)
+            _local_mtime = datetime.fromtimestamp(_local_stat.st_mtime).strftime("%d %b %Y %H:%M:%S")
+            st.caption(
+                f"Source: Auto-sync local file — `{LOCAL_EXCEL_PATH}` ({len(sessions_df)} sessions) · "
+                f"file saved {_local_mtime} · auto-refresh every {AUTO_REFRESH_SECONDS}s"
+            )
+        except Exception as exc:
+            summary_df = None
+            st.warning(f"Could not read the local file right now ({exc}). Falling back to the repo file / manual upload.")
+
+    # 2) Fallback: file in the repo next to app.py (or manual upload above)
+    if summary_df is None:
+        if not EXCEL_PATH.exists():
+            st.error(
+                f"Excel file not found at `{LOCAL_EXCEL_PATH}` or `{EXCEL_PATH}`. "
+                "Upload `gentari_charging_log.xlsx` to your GitHub repo next to `app.py` or use the Excel upload control above."
+            )
+            st.stop()
+        mtime = EXCEL_PATH.stat().st_mtime
+        summary_df, bays_df, sessions_df = load_excel_from_path(str(EXCEL_PATH), mtime)
+        st.caption(f"Source: Repo / GitHub file — `{EXCEL_PATH.name}` ({len(sessions_df)} sessions)")
+
+# --- Auto refresh every minute (only when no manual file is uploaded) ---
+if uploaded_file is None and AUTO_REFRESH_SECONDS and hasattr(st, "fragment"):
+    @st.fragment(run_every=AUTO_REFRESH_SECONDS)
+    def _auto_refresh_tick():
+        # The timer reruns only this fragment; rerun the whole app once a minute has passed
+        if time.time() - st.session_state.get("_last_full_run", 0) >= AUTO_REFRESH_SECONDS - 1:
+            st.rerun(scope="app")
+
+    _auto_refresh_tick()
 
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()

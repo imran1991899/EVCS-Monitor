@@ -117,6 +117,9 @@ EXCEL_PATH = Path(__file__).resolve().parent / "gentari_charging_log.xlsx"
 LOCAL_EXCEL_PATH = Path(r"C:\Users\Hello\Documents\pythonTEST\gentari_charging_log.xlsx")
 AUTO_REFRESH_SECONDS = 60  # 1 minute
 
+# Sessions shorter than this are not valid (detection glitches / not a real charge) and are ignored everywhere
+MIN_VALID_DURATION_MINS = 4.0
+
 # Remember when this full run started (used by the auto-refresh timer below)
 st.session_state["_last_full_run"] = time.time()
 
@@ -212,6 +215,18 @@ if uploaded_file is None and AUTO_REFRESH_SECONDS and hasattr(st, "fragment"):
             st.rerun(scope="app")
 
     _auto_refresh_tick()
+
+# --- Remove invalid sessions (duration below MIN_VALID_DURATION_MINS) ---
+# Done once here, so the KPI cards, the chart and the Sessions table never see them.
+_dur_col_valid = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in sessions_df.columns), None)
+_removed_short_sessions = 0
+if _dur_col_valid and not sessions_df.empty:
+    _dur_numeric = pd.to_numeric(sessions_df[_dur_col_valid], errors="coerce")
+    _valid_mask = _dur_numeric >= MIN_VALID_DURATION_MINS
+    _removed_short_sessions = int((~_valid_mask).sum())
+    sessions_df = sessions_df[_valid_mask].copy()
+    if _removed_short_sessions:
+        st.caption(f"Ignored {_removed_short_sessions:,} session(s) shorter than {MIN_VALID_DURATION_MINS:g} min (not counted as valid data).")
 
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()

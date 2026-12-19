@@ -1,13 +1,20 @@
 import io
+import json
+import html
 import re
 import time
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from urllib.parse import quote_plus
+import requests
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 st.set_page_config(
     page_title="Gentari PS KLIA 2 Monitor",
@@ -155,6 +162,204 @@ def load_excel_from_path(path_str: str, mtime: float):
             time.sleep(1.0)
     raise last_exc
 
+# ---------------------------------------------------------------------------
+# Station news (Google News RSS - no API key needed)
+# ---------------------------------------------------------------------------
+NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
+NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
+NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
+
+
+def _news_tag(title: str) -> str:
+    """Standard tag for a headline: ISSUE / PRICE / PROMO / UPGRADE / UPDATE."""
+    t = title.lower()
+    rules = [
+        ("ISSUE", ["outage", "out of order", "breakdown", "fault", "down ", "disruption", "maintenance",
+                   "glitch", "offline", "complaint", "issue", "problem", "fire", "recall"]),
+        ("PRICE", ["price", "pricing", "tariff", "rate hike", "fee", "per kwh", "/kwh", "cost", "charges"]),
+        ("PROMO", ["promo", "discount", "free", "rebate", "voucher", "cashback", "offer", "deal", "reward"]),
+        ("UPGRADE", ["upgrade", "new charger", "new station", "launch", "expand", "opens", "open ", "install",
+                     "adds", "added", "ultra-fast", "fast charging", "partnership", "kw"]),
+    ]
+    for tag, words in rules:
+        if any(w in t for w in words):
+            return tag
+    return "UPDATE"
+
+
+def _station_search_term(station: str) -> str:
+    return re.sub(r"^\s*(PS|PETRONAS)\s+", "", str(station), flags=re.I).strip()
+
+
+def _parse_news_rss(xml_text: str, scope: str, max_age_days: int) -> list:
+    items = []
+    root = ET.fromstring(xml_text)
+    now_utc = datetime.now(timezone.utc)
+    for it in root.iter("item"):
+        title = (it.findtext("title") or "").strip()
+        link = (it.findtext("link") or "").strip()
+        source = (it.findtext("source") or "").strip()
+        pub_raw = (it.findtext("pubDate") or "").strip()
+        if not title:
+            continue
+        try:
+            pub_dt = parsedate_to_datetime(pub_raw)
+            if pub_dt.tzinfo is None:
+                pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            pub_dt = None
+        if pub_dt is not None and (now_utc - pub_dt).days > max_age_days:
+            continue
+        # Standardise the text: remove the " - Source" suffix, collapse spaces, cap the length
+        if source and title.endswith(" - " + source):
+            title = title[: -(len(source) + 3)].strip()
+        elif " - " in title:
+            head, _, tail = title.rpartition(" - ")
+            if not source and head:
+                title, source = head.strip(), tail.strip()
+        title = re.sub(r"\s+", " ", title)
+        if len(title) > 110:
+            title = title[:107].rstrip() + "..."
+        items.append({
+            "tag": _news_tag(title),
+            "title": title,
+            "source": source or "News",
+            "date": pub_dt.strftime("%d %b") if pub_dt else "",
+            "ts": pub_dt.timestamp() if pub_dt else 0.0,
+            "link": link,
+            "scope": scope,
+        })
+    items.sort(key=lambda x: x["ts"], reverse=True)
+    return items[:NEWS_MAX_PER_QUERY]
+
+
+@st.cache_data(ttl=NEWS_REFRESH_SECONDS, show_spinner=False)
+def fetch_station_news(station: str):
+    """Recent news for the selected station: promo / price change / upgrade / issue / other updates."""
+    term = _station_search_term(station)
+    queries = []
+    if station and station != "All Stations" and term:
+        queries.append(("station", f'Gentari "{term}" EV charging'))
+    queries.append(("gentari", "Gentari EV charging (promo OR price OR tariff OR upgrade OR outage OR new)"))
+    queries.append(("market", "EV charging Malaysia (price OR tariff OR promo OR outage)"))
+
+    all_items, errors = [], 0
+    for scope, q in queries:
+        url = (
+            "https://news.google.com/rss/search?q="
+            + quote_plus(f"{q} when:{NEWS_MAX_AGE_DAYS}d")
+            + "&hl=en-MY&gl=MY&ceid=MY:en"
+        )
+        try:
+            resp = requests.get(url, timeout=8, headers={"User-Agent": "Mozilla/5.0 (GentariMonitor)"})
+            resp.raise_for_status()
+            all_items.extend(_parse_news_rss(resp.text, scope, NEWS_MAX_AGE_DAYS))
+        except Exception:
+            errors += 1
+    if errors == len(queries):
+        raise RuntimeError("news sources unreachable")
+
+    # De-duplicate; station news first, then Gentari, then market (newest first inside each group)
+    order = {"station": 0, "gentari": 1, "market": 2}
+    all_items.sort(key=lambda x: (order.get(x["scope"], 9), -x["ts"]))
+    seen, unique = set(), []
+    for itm in all_items:
+        key = re.sub(r"\W+", "", itm["title"].lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(itm)
+    return unique[:8], datetime.now().strftime("%H:%M")
+
+
+def render_news_box(station: str) -> None:
+    """Red-bordered news bar: scrolls when the text is long, with a Copy button."""
+    label = f"News {station}:"
+    try:
+        items, checked_at = fetch_station_news(station)
+    except Exception:
+        items, checked_at = None, ""
+
+    if items is None:
+        links_html = '<span class="it">Unable to load news right now (check internet connection).</span>'
+        copy_text = f"{label} Unable to load news right now."
+    elif not items:
+        links_html = f'<span class="it">No recent news found (checked {html.escape(checked_at)}).</span>'
+        copy_text = f"{label} No recent news found (checked {checked_at})."
+    else:
+        pieces, lines = [], [label]
+        for itm in items:
+            line = f"[{itm['tag']}] {itm['title']} - {itm['source']}" + (f" ({itm['date']})" if itm["date"] else "")
+            lines.append(f"- {line}" + (f"\n  {itm['link']}" if itm["link"] else ""))
+            safe = html.escape(line)
+            if itm["link"]:
+                pieces.append(f'<a class="it" href="{html.escape(itm["link"], quote=True)}" target="_blank" rel="noopener noreferrer">{safe}</a>')
+            else:
+                pieces.append(f'<span class="it">{safe}</span>')
+        links_html = '<span class="sep">&bull;</span>'.join(pieces)
+        copy_text = "\n".join(lines)
+
+    page = """
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; font-family: "Source Sans Pro", sans-serif; }
+  .box { display: flex; align-items: center; gap: 10px; height: 38px; box-sizing: border-box; padding: 0 8px 0 12px;
+         background: #1a0a10; border: 1px solid #a3294a; border-radius: 8px; color: #f3e9ec; font-size: 14px; }
+  .label { white-space: nowrap; font-weight: 600; color: #ffffff; }
+  .vp { flex: 1; overflow: hidden; white-space: nowrap; }
+  .tx { display: inline-block; will-change: transform; }
+  .tx.scroll { padding-left: 100%; animation: mv linear infinite; }
+  .box:hover .tx.scroll { animation-play-state: paused; }
+  @keyframes mv { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+  .it { color: #f3e9ec; text-decoration: none; }
+  a.it:hover { text-decoration: underline; color: #ffffff; }
+  .sep { margin: 0 14px; color: #a3294a; }
+  .cp { cursor: pointer; background: transparent; color: #f3e9ec; border: 1px solid #a3294a; border-radius: 6px;
+        font-size: 12px; padding: 3px 9px; white-space: nowrap; }
+  .cp:hover { background: #2a1219; }
+</style>
+<div class="box">
+  <span class="label">__LABEL__</span>
+  <div class="vp" id="vp"><span class="tx" id="tx">__LINKS__</span></div>
+  <button class="cp" id="cp" title="Copy news text">Copy</button>
+</div>
+<script>
+  var COPY_TEXT = __COPY__;
+  var vp = document.getElementById('vp'), tx = document.getElementById('tx'), cp = document.getElementById('cp');
+  function setup() {
+    tx.classList.remove('scroll');
+    if (tx.scrollWidth > vp.clientWidth) {
+      var total = tx.scrollWidth + vp.clientWidth;
+      tx.classList.add('scroll');
+      tx.style.animationDuration = Math.max(total / 55, 12) + 's';   // ~55 px per second
+    }
+  }
+  function fallbackCopy(t) {
+    var ta = document.createElement('textarea');
+    ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+  cp.addEventListener('click', function () {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(COPY_TEXT).catch(function () { fallbackCopy(COPY_TEXT); });
+    } else { fallbackCopy(COPY_TEXT); }
+    cp.textContent = 'Copied \\u2713';
+    setTimeout(function () { cp.textContent = 'Copy'; }, 1500);
+  });
+  window.addEventListener('load', setup);
+  window.addEventListener('resize', setup);
+  setup();
+</script>
+"""
+    page = (
+        page.replace("__LABEL__", html.escape(label))
+        .replace("__LINKS__", links_html)
+        .replace("__COPY__", json.dumps(copy_text).replace("</", "<\\/"))
+    )
+    components.html(page, height=44)
+
+
 # Clean, native, side-by-side button layout
 ctrl_col1, ctrl_col2, ctrl_spacer = st.columns([1.5, 2.5, 8.0], vertical_alignment="center")
 with ctrl_col1:
@@ -240,7 +445,7 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 #   "actual"    -> total users in the selected range / number of calendar months in that range (no guessing)
 #   "projected" -> hourly rate x 24 x DAYS_PER_MONTH (a forecast; unreliable when only 1-2 days of data exist)
 MONTH_MODE = "actual"
-DAYS_PER_MONTH = "30"            # only used when MONTH_MODE = "projected"/"30"
+DAYS_PER_MONTH = 30            # only used when MONTH_MODE = "projected"
 CAP_HOURS_AT_LAST_UPDATE = True  # today is only partly elapsed -> count hours only up to the last capture
 
 _sess_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
@@ -325,6 +530,10 @@ _sel_dr = st.session_state.get("date_range_1", [_default_range_start, _default_r
 _sel_station = st.session_state.get("station_sel", _station_options[_default_station_idx])
 if _sel_station not in _station_options:
     _sel_station = _station_options[_default_station_idx]
+
+# News bar (top row, right of the Upload button) - follows the selected Station
+with ctrl_spacer:
+    render_news_box(_sel_station)
 
 kpi_sessions_df = apply_filters(_valid_sessions, _sel_dr, _sel_station) if not _valid_sessions.empty else sessions_df.iloc[0:0]
 kpi_hours = range_hours(_sel_dr)

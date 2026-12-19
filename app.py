@@ -168,6 +168,7 @@ def load_excel_from_path(path_str: str, mtime: float):
 NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
 NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
 NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
+NEWS_SCROLL_SPEED = 65       # text speed in pixels per second (bigger = faster, smaller = slower)
 
 
 def _news_tag(title: str) -> str:
@@ -330,7 +331,7 @@ def render_news_box(station: str) -> None:
     if (tx.scrollWidth > vp.clientWidth) {
       var total = tx.scrollWidth + vp.clientWidth;
       tx.classList.add('scroll');
-      tx.style.animationDuration = Math.max(total / 55, 12) + 's';   // ~55 px per second
+      tx.style.animationDuration = Math.max(total / __SPEED__, 12) + 's';
     }
   }
   function fallbackCopy(t) {
@@ -356,6 +357,7 @@ def render_news_box(station: str) -> None:
         page.replace("__LABEL__", html.escape(label))
         .replace("__LINKS__", links_html)
         .replace("__COPY__", json.dumps(copy_text).replace("</", "<\\/"))
+        .replace("__SPEED__", str(max(float(NEWS_SCROLL_SPEED), 1.0)))
     )
     components.html(page, height=44)
 

@@ -179,7 +179,7 @@ def load_excel_from_path(path_str: str, mtime: float):
 NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
 NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
 NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
-NEWS_SCROLL_SPEED = 55       # text speed in pixels per second (bigger = faster, smaller = slower)
+NEWS_SCROLL_SPEED = 82       # text speed in pixels per second (bigger = faster, smaller = slower)
 NEWS_FONT_SIZE = 12          # text size in px for the news bar (e.g. 11, 12, 13, 14). 0 = same size as the app buttons
 
 

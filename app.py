@@ -169,6 +169,7 @@ NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
 NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
 NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
 NEWS_SCROLL_SPEED = 55       # text speed in pixels per second (bigger = faster, smaller = slower)
+NEWS_FONT_SIZE = 0           # text size in px for the news bar (e.g. 13, 14, 16). 0 = same size as the app buttons
 
 
 def _news_tag(title: str) -> str:
@@ -355,6 +356,9 @@ def render_news_box(station: str) -> None:
     } catch (e) {}
   })();
 
+  var CUSTOM_SIZE = __FONTSIZE__;
+  if (CUSTOM_SIZE > 0) { document.body.style.fontSize = CUSTOM_SIZE + 'px'; }
+
   function setup() {
     tx.classList.remove('scroll');
     if (tx.scrollWidth > vp.clientWidth) {
@@ -388,6 +392,7 @@ def render_news_box(station: str) -> None:
         .replace("__LINKS__", links_html)
         .replace("__COPY__", json.dumps(copy_text).replace("</", "<\\/"))
         .replace("__SPEED__", str(max(float(NEWS_SCROLL_SPEED), 1.0)))
+        .replace("__FONTSIZE__", str(max(float(NEWS_FONT_SIZE), 0.0)))
     )
     components.html(page, height=40)   # same height as the Refresh / Upload buttons
 

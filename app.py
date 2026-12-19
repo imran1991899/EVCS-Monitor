@@ -240,7 +240,7 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 #   "actual"    -> total users in the selected range / number of calendar months in that range (no guessing)
 #   "projected" -> hourly rate x 24 x DAYS_PER_MONTH (a forecast; unreliable when only 1-2 days of data exist)
 MONTH_MODE = "actual"
-DAYS_PER_MONTH = 30            # only used when MONTH_MODE = "projected"
+DAYS_PER_MONTH = "projected"            # only used when MONTH_MODE = "projected"/"30"
 CAP_HOURS_AT_LAST_UPDATE = True  # today is only partly elapsed -> count hours only up to the last capture
 
 _sess_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)

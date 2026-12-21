@@ -636,8 +636,8 @@ with c2:
     st.metric("Avg. Duration / Customer", avg_dur_text)
 with c3:
     total_sessions = kpi_total_users
-    avg_hour_text = f"{kpi_avg_per_hour:.1f}" if kpi_avg_per_hour is not None else "N/A"
-    avg_day_text = f"{kpi_avg_per_day:,.1f}" if kpi_avg_per_day is not None else "N/A"
+    avg_hour_text = f"{int(kpi_avg_per_hour + 0.5):,}" if kpi_avg_per_hour is not None else "N/A"
+    avg_day_text = f"{int(kpi_avg_per_day + 0.5):,}" if kpi_avg_per_day is not None else "N/A"
     st.markdown(
         f"""
         <div class="multi-metric">

@@ -512,11 +512,7 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 # The KPI cards (above the tabs) and the chart (inside tab 1) both use these
 # helpers, so every number follows the same filtered data.
 # ---------------------------------------------------------------------------
-# Avg. User / Month mode:
-#   "actual"    -> total users in the selected range / number of calendar months in that range (no guessing)
-#   "projected" -> hourly rate x 24 x DAYS_PER_MONTH (a forecast; unreliable when only 1-2 days of data exist)
-MONTH_MODE = "actual"
-DAYS_PER_MONTH = 30            # only used when MONTH_MODE = "projected"
+# Avg. User / Day = total users in the selected range / number of calendar days in that range
 CAP_HOURS_AT_LAST_UPDATE = True  # today is only partly elapsed -> count hours only up to the last capture
 
 _sess_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
@@ -587,13 +583,13 @@ def range_hours(dr):
     return max((r_end - r_start).total_seconds() / 3600.0, 0.0)
 
 
-def range_months(dr):
-    """Number of calendar months touched by the selected range (at least 1)."""
+def range_days(dr):
+    """Number of calendar days in the selected range (at least 1; today counts as a day)."""
     r_start, r_end = range_bounds(dr)
     if r_start is None or r_end < r_start:
         return 1
     last = r_end - pd.Timedelta(seconds=1) if r_end > r_start else r_end
-    return max((last.year - r_start.year) * 12 + (last.month - r_start.month) + 1, 1)
+    return max((last.date() - r_start.date()).days + 1, 1)
 
 
 # Current widget values (Streamlit keeps them in session_state between reruns)
@@ -612,10 +608,7 @@ kpi_sessions_df = apply_filters(_valid_sessions, _sel_dr, _sel_station) if not _
 kpi_hours = range_hours(_sel_dr)
 kpi_total_users = len(kpi_sessions_df)
 kpi_avg_per_hour = (kpi_total_users / kpi_hours) if kpi_hours > 0 else None   # users per real hour
-if MONTH_MODE == "projected":
-    kpi_avg_per_month = (kpi_avg_per_hour * 24 * DAYS_PER_MONTH) if kpi_avg_per_hour is not None else None
-else:
-    kpi_avg_per_month = (kpi_total_users / range_months(_sel_dr)) if kpi_hours > 0 else None
+kpi_avg_per_day = (kpi_total_users / range_days(_sel_dr)) if kpi_hours > 0 else None
 
 c1, c2, c3, c4 = st.columns(4)
 
@@ -644,12 +637,12 @@ with c2:
 with c3:
     total_sessions = kpi_total_users
     avg_hour_text = f"{kpi_avg_per_hour:.1f}" if kpi_avg_per_hour is not None else "N/A"
-    avg_month_text = f"{kpi_avg_per_month:,.0f}" if kpi_avg_per_month is not None else "N/A"
+    avg_day_text = f"{kpi_avg_per_day:,.1f}" if kpi_avg_per_day is not None else "N/A"
     st.markdown(
         f"""
         <div class="multi-metric">
             <div class="mm-col"><span class="mm-value">{avg_hour_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Hours</span></span>:</span></div>
-            <div class="mm-col"><span class="mm-value">{avg_month_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Month</span></span>:</span></div>
+            <div class="mm-col"><span class="mm-value">{avg_day_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Day</span></span>:</span></div>
             <div class="mm-col"><span class="mm-value">{total_sessions:,}</span><span class="mm-label">Total User :</span></div>
         </div>
         """,

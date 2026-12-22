@@ -1,13 +1,20 @@
 import io
+import json
+import html
 import re
 import time
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from urllib.parse import quote_plus
+import requests
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 st.set_page_config(
     page_title="Gentari PS KLIA 2 Monitor",
@@ -108,6 +115,9 @@ st.markdown("""
     }
     [data-testid="stFileUploaderFileName"] { color: #e6ffe6; }
     [data-testid="stFileUploaderFile"] small { color: #b8ccb8; }
+
+    /* ---- Page title size (default is about 2.75rem). Change 2rem to make it bigger / smaller ---- */
+    .stApp h1, [data-testid="stHeading"] h1 { font-size: 2rem !important; line-height: 1.25 !important; }
     </style>
 """, unsafe_allow_html=True)
 
@@ -117,10 +127,24 @@ EXCEL_PATH = Path(__file__).resolve().parent / "gentari_charging_log.xlsx"
 LOCAL_EXCEL_PATH = Path(r"C:\Users\Hello\Documents\pythonTEST\gentari_charging_log.xlsx")
 AUTO_REFRESH_SECONDS = 60  # 1 minute
 
+# Sessions shorter than this are not valid (detection glitches / not a real charge) and are ignored everywhere
+MIN_VALID_DURATION_MINS = 3.0
+# Sessions longer than this are still COUNTED, but their duration is cut at this value
+# (e.g. a charger shown grey in the system while it was still charging)
+MAX_DURATION_CAP_MINS = 50.0
+
 # Remember when this full run started (used by the auto-refresh timer below)
 st.session_state["_last_full_run"] = time.time()
 
-st.title("⚡ Gentari PS KLIA 2 — Live Charging Monitor")
+# Title follows the selected Station (filled in again below, once the station list is known)
+def _page_title(station: str) -> str:
+    # "All Stations" is shown without the word Gentari
+    name = station if station == "All Stations" else f"Gentari {station}"
+    return f"⚡ {name} — Live Charging Monitor"
+
+
+_title_slot = st.empty()
+_title_slot.title(_page_title(st.session_state.get("station_sel", "PS KLIA 2")))
 
 @st.cache_data(ttl=60)
 def load_excel_from_bytes(file_bytes: bytes, file_name: str):
@@ -151,6 +175,249 @@ def load_excel_from_path(path_str: str, mtime: float):
             last_exc = exc
             time.sleep(1.0)
     raise last_exc
+
+# ---------------------------------------------------------------------------
+# Station news (Google News RSS - no API key needed)
+# ---------------------------------------------------------------------------
+NEWS_REFRESH_SECONDS = 600   # look for new news every 10 minutes (cached)
+NEWS_MAX_AGE_DAYS = 30       # only news from the last N days
+NEWS_MAX_PER_QUERY = 4       # max headlines taken from each search
+NEWS_SCROLL_SPEED = 55       # text speed in pixels per second (bigger = faster, smaller = slower)
+NEWS_FONT_SIZE = 12          # text size in px for the news bar (e.g. 11, 12, 13, 14). 0 = same size as the app buttons
+
+
+def _news_tag(title: str) -> str:
+    """Standard tag for a headline: ISSUE / PRICE / PROMO / UPGRADE / UPDATE."""
+    t = title.lower()
+    rules = [
+        ("ISSUE", ["outage", "out of order", "breakdown", "fault", "down ", "disruption", "maintenance",
+                   "glitch", "offline", "complaint", "issue", "problem", "fire", "recall"]),
+        ("PRICE", ["price", "pricing", "tariff", "rate hike", "fee", "per kwh", "/kwh", "cost", "charges"]),
+        ("PROMO", ["promo", "discount", "free", "rebate", "voucher", "cashback", "offer", "deal", "reward"]),
+        ("UPGRADE", ["upgrade", "new charger", "new station", "launch", "expand", "opens", "open ", "install",
+                     "adds", "added", "ultra-fast", "fast charging", "partnership", "kw"]),
+    ]
+    for tag, words in rules:
+        if any(w in t for w in words):
+            return tag
+    return "UPDATE"
+
+
+def _station_search_term(station: str) -> str:
+    return re.sub(r"^\s*(PS|PETRONAS)\s+", "", str(station), flags=re.I).strip()
+
+
+def _parse_news_rss(xml_text: str, scope: str, max_age_days: int) -> list:
+    items = []
+    root = ET.fromstring(xml_text)
+    now_utc = datetime.now(timezone.utc)
+    for it in root.iter("item"):
+        title = (it.findtext("title") or "").strip()
+        link = (it.findtext("link") or "").strip()
+        source = (it.findtext("source") or "").strip()
+        pub_raw = (it.findtext("pubDate") or "").strip()
+        if not title:
+            continue
+        try:
+            pub_dt = parsedate_to_datetime(pub_raw)
+            if pub_dt.tzinfo is None:
+                pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            pub_dt = None
+        if pub_dt is not None and (now_utc - pub_dt).days > max_age_days:
+            continue
+        # Standardise the text: remove the " - Source" suffix, collapse spaces, cap the length
+        if source and title.endswith(" - " + source):
+            title = title[: -(len(source) + 3)].strip()
+        elif " - " in title:
+            head, _, tail = title.rpartition(" - ")
+            if not source and head:
+                title, source = head.strip(), tail.strip()
+        title = re.sub(r"\s+", " ", title)
+        if len(title) > 110:
+            title = title[:107].rstrip() + "..."
+        items.append({
+            "tag": _news_tag(title),
+            "title": title,
+            "source": source or "News",
+            "date": pub_dt.strftime("%d %b") if pub_dt else "",
+            "ts": pub_dt.timestamp() if pub_dt else 0.0,
+            "link": link,
+            "scope": scope,
+        })
+    items.sort(key=lambda x: x["ts"], reverse=True)
+    return items[:NEWS_MAX_PER_QUERY]
+
+
+@st.cache_data(ttl=NEWS_REFRESH_SECONDS, show_spinner=False)
+def fetch_station_news(station: str):
+    """Recent news for the selected station: promo / price change / upgrade / issue / other updates."""
+    term = _station_search_term(station)
+    queries = []
+    if station and station != "All Stations" and term:
+        queries.append(("station", f'Gentari "{term}" EV charging'))
+    queries.append(("gentari", "Gentari EV charging (promo OR price OR tariff OR upgrade OR outage OR new)"))
+    queries.append(("market", "EV charging Malaysia (price OR tariff OR promo OR outage)"))
+
+    all_items, errors = [], 0
+    for scope, q in queries:
+        url = (
+            "https://news.google.com/rss/search?q="
+            + quote_plus(f"{q} when:{NEWS_MAX_AGE_DAYS}d")
+            + "&hl=en-MY&gl=MY&ceid=MY:en"
+        )
+        try:
+            resp = requests.get(url, timeout=8, headers={"User-Agent": "Mozilla/5.0 (GentariMonitor)"})
+            resp.raise_for_status()
+            all_items.extend(_parse_news_rss(resp.text, scope, NEWS_MAX_AGE_DAYS))
+        except Exception:
+            errors += 1
+    if errors == len(queries):
+        raise RuntimeError("news sources unreachable")
+
+    # De-duplicate; station news first, then Gentari, then market (newest first inside each group)
+    order = {"station": 0, "gentari": 1, "market": 2}
+    all_items.sort(key=lambda x: (order.get(x["scope"], 9), -x["ts"]))
+    seen, unique = set(), []
+    for itm in all_items:
+        key = re.sub(r"\W+", "", itm["title"].lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(itm)
+    return unique[:8], datetime.now().strftime("%H:%M")
+
+
+def render_news_box(station: str) -> None:
+    """Red-bordered news bar: scrolls when the text is long, with a Copy button."""
+    label = f"News {station}:"
+    try:
+        items, checked_at = fetch_station_news(station)
+    except Exception:
+        items, checked_at = None, ""
+
+    if items is None:
+        links_html = '<span class="it">Unable to load news right now (check internet connection).</span>'
+        copy_text = f"{label} Unable to load news right now."
+    elif not items:
+        links_html = f'<span class="it">No recent news found (checked {html.escape(checked_at)}).</span>'
+        copy_text = f"{label} No recent news found (checked {checked_at})."
+    else:
+        pieces, lines = [], [label]
+        for itm in items:
+            line = f"[{itm['tag']}] {itm['title']} - {itm['source']}" + (f" ({itm['date']})" if itm["date"] else "")
+            lines.append(f"- {line}" + (f"\n  {itm['link']}" if itm["link"] else ""))
+            safe = html.escape(line)
+            if itm["link"]:
+                pieces.append(f'<a class="it" href="{html.escape(itm["link"], quote=True)}" target="_blank" rel="noopener noreferrer">{safe}</a>')
+            else:
+                pieces.append(f'<span class="it">{safe}</span>')
+        links_html = '<span class="sep">&bull;</span>'.join(pieces)
+        copy_text = "\n".join(lines)
+
+    page = """
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&display=swap');
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: transparent;
+               font-family: "Source Sans Pro", "Source Sans 3", "Source Sans", sans-serif; font-size: 14px; font-weight: 400;
+               color: #fafafa; -webkit-font-smoothing: antialiased; }
+  .box { display: flex; align-items: center; gap: 10px; height: 100%; box-sizing: border-box; padding: 0 8px 0 12px;
+         background: #1a0a10; border: 1px solid #a3294a; border-radius: 8px; color: inherit; }
+  .label { white-space: nowrap; font-weight: 600; color: #ffffff; }
+  .vp { flex: 1; overflow: hidden; white-space: nowrap; }
+  .tx { display: inline-block; will-change: transform; }
+  .tx.scroll { animation: mv linear infinite; }
+  .box:hover .tx.scroll { animation-play-state: paused; }
+  @keyframes mv { from { transform: translateX(0); } to { transform: translateX(var(--shift, -100%)); } }
+  .it { color: inherit; text-decoration: none; }
+  a.it:hover { text-decoration: underline; color: #ffffff; }
+  .sep { margin: 0 14px; color: #a3294a; }
+  .cp { cursor: pointer; background: transparent; color: inherit; border: 1px solid #a3294a; border-radius: 6px;
+        font-family: inherit; font-weight: 400; font-size: 0.9em; padding: 3px 9px; white-space: nowrap; }
+  .cp:hover { background: #2a1219; }
+</style>
+<div class="box">
+  <span class="label">__LABEL__</span>
+  <div class="vp" id="vp"><span class="tx" id="tx">__LINKS__</span></div>
+  <button class="cp" id="cp" title="Copy news text">Copy</button>
+</div>
+<script>
+  var COPY_TEXT = __COPY__;
+  var BASE_HTML = __LINKSJSON__;
+  var vp = document.getElementById('vp'), tx = document.getElementById('tx'), cp = document.getElementById('cp');
+
+  // Match the app theme: copy font family / size / colour from the Streamlit buttons, and load the same @font-face rules
+  (function syncTheme() {
+    try {
+      var pdoc = window.parent.document;
+      var ref = pdoc.querySelector('[data-testid="stButton"] button') || pdoc.querySelector('button');
+      if (ref) {
+        var cs = window.parent.getComputedStyle(ref);
+        document.body.style.fontFamily = cs.fontFamily + ', "Source Sans 3", "Source Sans Pro", sans-serif';
+        document.body.style.fontSize = cs.fontSize;
+        document.body.style.fontWeight = cs.fontWeight;
+        document.body.style.color = cs.color;
+      }
+      var css = '';
+      for (var i = 0; i < pdoc.styleSheets.length; i++) {
+        try {
+          var rules = pdoc.styleSheets[i].cssRules;
+          for (var j = 0; j < rules.length; j++) {
+            if (rules[j].type === 5) { css += rules[j].cssText + '\\n'; }   // @font-face
+          }
+        } catch (e) {}
+      }
+      if (css) { var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st); }
+    } catch (e) {}
+  })();
+
+  var CUSTOM_SIZE = __FONTSIZE__;
+  if (CUSTOM_SIZE > 0) { document.body.style.fontSize = CUSTOM_SIZE + 'px'; }
+
+  function setup() {
+    tx.classList.remove('scroll');
+    tx.innerHTML = '<span class="seg">' + BASE_HTML + '</span>';
+    if (tx.scrollWidth > vp.clientWidth) {
+      // Long text: repeat it with a "|" separator at the end, so the last headline is followed
+      // straight away by the first one (no big empty gap) and the loop is seamless.
+      var seg = '<span class="seg">' + BASE_HTML + '<span class="sep">|</span></span>';
+      tx.innerHTML = seg + seg;
+      var oneWidth = tx.firstChild.getBoundingClientRect().width;
+      tx.style.setProperty('--shift', '-' + oneWidth + 'px');
+      tx.classList.add('scroll');
+      tx.style.animationDuration = Math.max(oneWidth / __SPEED__, 10) + 's';
+    }
+  }
+  function fallbackCopy(t) {
+    var ta = document.createElement('textarea');
+    ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+  cp.addEventListener('click', function () {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(COPY_TEXT).catch(function () { fallbackCopy(COPY_TEXT); });
+    } else { fallbackCopy(COPY_TEXT); }
+    cp.textContent = 'Copied \\u2713';
+    setTimeout(function () { cp.textContent = 'Copy'; }, 1500);
+  });
+  window.addEventListener('load', setup);
+  if (document.fonts && document.fonts.ready) { document.fonts.ready.then(setup); }
+  window.addEventListener('resize', setup);
+  setup();
+</script>
+"""
+    page = (
+        page.replace("__LABEL__", html.escape(label))
+        .replace("__LINKSJSON__", json.dumps(links_html).replace("</", "<\\/"))
+        .replace("__LINKS__", links_html)
+        .replace("__COPY__", json.dumps(copy_text).replace("</", "<\\/"))
+        .replace("__SPEED__", str(max(float(NEWS_SCROLL_SPEED), 1.0)))
+        .replace("__FONTSIZE__", str(max(float(NEWS_FONT_SIZE), 0.0)))
+    )
+    components.html(page, height=40)   # same height as the Refresh / Upload buttons
+
 
 # Clean, native, side-by-side button layout
 ctrl_col1, ctrl_col2, ctrl_spacer = st.columns([1.5, 2.5, 8.0], vertical_alignment="center")
@@ -213,6 +480,30 @@ if uploaded_file is None and AUTO_REFRESH_SECONDS and hasattr(st, "fragment"):
 
     _auto_refresh_tick()
 
+# --- Remove invalid sessions (duration below MIN_VALID_DURATION_MINS); cap long durations at MAX_DURATION_CAP_MINS ---
+# Done once here, so the KPI cards, the chart and the Sessions table never see them.
+_dur_col_valid = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in sessions_df.columns), None)
+_removed_short_sessions = 0
+_removed_long_sessions = 0
+if _dur_col_valid and not sessions_df.empty:
+    _dur_numeric = pd.to_numeric(sessions_df[_dur_col_valid], errors="coerce")
+    _too_short_mask = ~(_dur_numeric >= MIN_VALID_DURATION_MINS)   # also catches blank / invalid durations
+    _removed_short_sessions = int(_too_short_mask.sum())
+    sessions_df = sessions_df[~_too_short_mask].copy()
+    # Long sessions stay in the data (still counted); only their duration is cut at the cap
+    _dur_kept = pd.to_numeric(sessions_df[_dur_col_valid], errors="coerce")
+    _capped_mask = _dur_kept > MAX_DURATION_CAP_MINS
+    _removed_long_sessions = int(_capped_mask.sum())   # number of sessions whose duration was capped
+    sessions_df[_dur_col_valid] = _dur_kept.clip(upper=MAX_DURATION_CAP_MINS)
+    # One single line, e.g.  Ignored 206 session(s) shorter than 3 min | 7 session(s) duration capped at 50 min
+    _ignored_parts = []
+    if _removed_short_sessions:
+        _ignored_parts.append(f"Ignored {_removed_short_sessions:,} session(s) shorter than {MIN_VALID_DURATION_MINS:g} min")
+    if _removed_long_sessions:
+        _ignored_parts.append(f"{_removed_long_sessions:,} session(s) duration capped at {MAX_DURATION_CAP_MINS:g} min")
+    if _ignored_parts:
+        st.caption(" | ".join(_ignored_parts))
+
 # --- Top KPIs from latest Summary row ---
 latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 
@@ -221,11 +512,7 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 # The KPI cards (above the tabs) and the chart (inside tab 1) both use these
 # helpers, so every number follows the same filtered data.
 # ---------------------------------------------------------------------------
-# Avg. User / Month mode:
-#   "actual"    -> total users in the selected range / number of calendar months in that range (no guessing)
-#   "projected" -> hourly rate x 24 x DAYS_PER_MONTH (a forecast; unreliable when only 1-2 days of data exist)
-MONTH_MODE = "actual"
-DAYS_PER_MONTH = 30            # only used when MONTH_MODE = "projected"
+# Avg. User / Day = total users in the selected range / number of calendar days in that range
 CAP_HOURS_AT_LAST_UPDATE = True  # today is only partly elapsed -> count hours only up to the last capture
 
 _sess_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
@@ -296,13 +583,13 @@ def range_hours(dr):
     return max((r_end - r_start).total_seconds() / 3600.0, 0.0)
 
 
-def range_months(dr):
-    """Number of calendar months touched by the selected range (at least 1)."""
+def range_days(dr):
+    """Number of calendar days in the selected range (at least 1; today counts as a day)."""
     r_start, r_end = range_bounds(dr)
     if r_start is None or r_end < r_start:
         return 1
     last = r_end - pd.Timedelta(seconds=1) if r_end > r_start else r_end
-    return max((last.year - r_start.year) * 12 + (last.month - r_start.month) + 1, 1)
+    return max((last.date() - r_start.date()).days + 1, 1)
 
 
 # Current widget values (Streamlit keeps them in session_state between reruns)
@@ -311,14 +598,17 @@ _sel_station = st.session_state.get("station_sel", _station_options[_default_sta
 if _sel_station not in _station_options:
     _sel_station = _station_options[_default_station_idx]
 
+_title_slot.title(_page_title(_sel_station))
+
+# News bar (top row, right of the Upload button) - follows the selected Station
+with ctrl_spacer:
+    render_news_box(_sel_station)
+
 kpi_sessions_df = apply_filters(_valid_sessions, _sel_dr, _sel_station) if not _valid_sessions.empty else sessions_df.iloc[0:0]
 kpi_hours = range_hours(_sel_dr)
 kpi_total_users = len(kpi_sessions_df)
 kpi_avg_per_hour = (kpi_total_users / kpi_hours) if kpi_hours > 0 else None   # users per real hour
-if MONTH_MODE == "projected":
-    kpi_avg_per_month = (kpi_avg_per_hour * 24 * DAYS_PER_MONTH) if kpi_avg_per_hour is not None else None
-else:
-    kpi_avg_per_month = (kpi_total_users / range_months(_sel_dr)) if kpi_hours > 0 else None
+kpi_avg_per_day = (kpi_total_users / range_days(_sel_dr)) if kpi_hours > 0 else None
 
 c1, c2, c3, c4 = st.columns(4)
 
@@ -346,13 +636,13 @@ with c2:
     st.metric("Avg. Duration / Customer", avg_dur_text)
 with c3:
     total_sessions = kpi_total_users
-    avg_hour_text = f"{kpi_avg_per_hour:.1f}" if kpi_avg_per_hour is not None else "N/A"
-    avg_month_text = f"{kpi_avg_per_month:,.0f}" if kpi_avg_per_month is not None else "N/A"
+    avg_hour_text = f"{int(kpi_avg_per_hour + 0.5):,}" if kpi_avg_per_hour is not None else "N/A"
+    avg_day_text = f"{int(kpi_avg_per_day + 0.5):,}" if kpi_avg_per_day is not None else "N/A"
     st.markdown(
         f"""
         <div class="multi-metric">
             <div class="mm-col"><span class="mm-value">{avg_hour_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Hours</span></span>:</span></div>
-            <div class="mm-col"><span class="mm-value">{avg_month_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Month</span></span>:</span></div>
+            <div class="mm-col"><span class="mm-value">{avg_day_text}</span><span class="mm-label"><span class="mm-frac"><span class="mm-top">Avg. User</span><span class="mm-bottom">Day</span></span>:</span></div>
             <div class="mm-col"><span class="mm-value">{total_sessions:,}</span><span class="mm-label">Total User :</span></div>
         </div>
         """,

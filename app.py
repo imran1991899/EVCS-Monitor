@@ -176,6 +176,27 @@ def load_excel_from_path(path_str: str, mtime: float):
             time.sleep(1.0)
     raise last_exc
 
+# Live data: Excel file pushed by the Ubuntu server to the "data" branch of your GitHub repo
+GITHUB_REPO = "imran1991899/EVCS-Monitor"
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_excel_from_github():
+    try:
+        token = st.secrets.get("GITHUB_TOKEN", "")
+    except Exception:
+        token = ""
+    if token:  # needed for a private repo
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/gentari_charging_log.xlsx?ref=data"
+        headers = {"Accept": "application/vnd.github.raw+json", "Authorization": f"Bearer {token}"}
+    else:  # public repo
+        url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/data/gentari_charging_log.xlsx"
+        headers = {}
+    resp = requests.get(url, headers=headers, timeout=30)
+    resp.raise_for_status()
+    return load_excel_from_bytes(resp.content, "gentari_charging_log.xlsx")
+
+
 # ---------------------------------------------------------------------------
 # Station news (Google News RSS - no API key needed)
 # ---------------------------------------------------------------------------
@@ -457,6 +478,15 @@ else:
         except Exception as exc:
             summary_df = None
             st.warning(f"Could not read the local file right now ({exc}). Falling back to the repo file / manual upload.")
+
+    # Server data from the GitHub "data" branch
+    if summary_df is None:
+        try:
+            summary_df, bays_df, sessions_df = load_excel_from_github()
+            st.caption(f"Source: Ubuntu server via GitHub ({len(sessions_df)} sessions)")
+        except Exception as exc:
+            summary_df = None
+            st.warning(f"Could not load the server data ({type(exc).__name__}). Showing the repo file.")
 
     # 2) Fallback: file in the repo next to app.py (or manual upload above)
     if summary_df is None:

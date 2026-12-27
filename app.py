@@ -139,7 +139,12 @@ st.session_state["_last_full_run"] = time.time()
 # Title follows the selected Station (filled in again below, once the station list is known)
 def _page_title(station: str) -> str:
     # "All Stations" is shown without the word Gentari
-    name = station if station == "All Stations" else f"Gentari {station}"
+    if station == "All Stations":
+        name = station
+    elif station.startswith("HCK"):   # SkyVolt station
+        name = f"SkyVolt {station}"
+    else:
+        name = f"Gentari {station}"
     return f"⚡ {name} — Live Charging Monitor"
 
 
@@ -510,6 +515,101 @@ if uploaded_file is None and AUTO_REFRESH_SECONDS and hasattr(st, "fragment"):
 
     _auto_refresh_tick()
 
+# ---------------------------------------------------------------------------
+# SkyVolt data (written by capture_skyvolt.py), added to the Gentari data
+# ---------------------------------------------------------------------------
+SKYVOLT_FILE = "skyvolt_charging_log.xlsx"
+SKYVOLT_LOCAL_PATH = LOCAL_EXCEL_PATH.parent / SKYVOLT_FILE
+SKYVOLT_MAX_GAP_MINS = 15.0   # a longer pause between captures starts a new session
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def load_skyvolt():
+    """Returns (summary, bays): local file first, then GitHub "data" branch, then repo file."""
+    def read(data: bytes):
+        sheets = pd.read_excel(io.BytesIO(data), sheet_name=["Summary", "Bay_Details"])
+        return sheets["Summary"], sheets["Bay_Details"]
+
+    try:
+        if SKYVOLT_LOCAL_PATH.exists():
+            return read(SKYVOLT_LOCAL_PATH.read_bytes())
+    except Exception:
+        pass
+    try:
+        try:
+            token = st.secrets.get("GITHUB_TOKEN", "")
+        except Exception:
+            token = ""
+        if token:
+            url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{SKYVOLT_FILE}?ref=data"
+            headers = {"Accept": "application/vnd.github.raw+json", "Authorization": f"Bearer {token}"}
+        else:
+            url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/data/{SKYVOLT_FILE}"
+            headers = {}
+        resp = requests.get(url, headers=headers, timeout=30)
+        resp.raise_for_status()
+        return read(resp.content)
+    except Exception:
+        return read((EXCEL_PATH.parent / SKYVOLT_FILE).read_bytes())
+
+
+def skyvolt_sessions(bays: pd.DataFrame) -> pd.DataFrame:
+    """One session = consecutive IN_USE captures of the same bay and connector."""
+    df = bays.assign(_ts=pd.to_datetime(bays["Capture_Timestamp"], errors="coerce"))
+    df = df.dropna(subset=["_ts"]).sort_values("_ts")
+    rows = []
+    for (station, bay, conn), group in df.groupby(["Station", "Bay", "Connector"]):
+        current, last_ts = None, None
+        for ts, status in zip(group["_ts"], group["Status"]):
+            gap = last_ts is not None and (ts - last_ts).total_seconds() > SKYVOLT_MAX_GAP_MINS * 60
+            if current and gap:
+                current["Status"] = "ENDED (NO DATA)"
+                current = None
+            if status == "IN_USE":
+                if current is None:
+                    start = ts.strftime("%Y-%m-%d %H:%M:%S")
+                    current = {
+                        "User_ID": f"SKY-{bay}{conn}-{ts:%Y%m%d%H%M%S}", "Station": station,
+                        "Bay": bay, "Connector": conn, "Status": "CHARGING",
+                        "Start_Charge": start, "End_Charge": None, "Duration_Mins": 0.0,
+                        "_start_ts": ts,
+                    }
+                    rows.append(current)
+                current["Duration_Mins"] = round((ts - current["_start_ts"]).total_seconds() / 60.0, 1)
+            elif current:
+                current["Status"] = f"ENDED ({status})"
+                current["End_Charge"] = ts.strftime("%Y-%m-%d %H:%M:%S")
+                current["Duration_Mins"] = round((ts - current["_start_ts"]).total_seconds() / 60.0, 1)
+                current = None
+            last_ts = ts
+    return pd.DataFrame(rows).drop(columns="_start_ts", errors="ignore")
+
+
+def _join(a: pd.DataFrame, b: pd.DataFrame, sort_col: str) -> pd.DataFrame:
+    """Stacks both apps' rows in time order, so the last row is the newest."""
+    out = pd.concat([a, b], ignore_index=True)
+    if sort_col in out.columns:
+        order = pd.to_datetime(out[sort_col], errors="coerce").sort_values(kind="stable").index
+        out = out.loc[order].reset_index(drop=True)
+    return out
+
+
+if uploaded_file is None:
+    try:
+        sky_summary, sky_bays = load_skyvolt()
+        sky_sessions = skyvolt_sessions(sky_bays)
+        sky_summary = sky_summary.rename(columns={
+            "In_Use": "Charging_Bays", "Available": "Available_Bays", "Offline": "Offline_Bays",
+            "Unknown": "Unknown_Bays", "Total": "Total_Bays",
+        })
+        sky_bays = sky_bays.assign(Status=sky_bays["Status"].replace("IN_USE", "CHARGING"))
+        summary_df = _join(summary_df, sky_summary, "Capture_Timestamp")
+        bays_df = _join(bays_df, sky_bays, "Capture_Timestamp")
+        sessions_df = _join(sessions_df, sky_sessions, "Start_Charge")
+        st.caption(f"SkyVolt data added ({len(sky_sessions)} sessions)")
+    except Exception as exc:
+        st.caption(f"SkyVolt data not available ({type(exc).__name__})")
+
 # --- Remove invalid sessions (duration below MIN_VALID_DURATION_MINS); cap long durations at MAX_DURATION_CAP_MINS ---
 # Done once here, so the KPI cards, the chart and the Sessions table never see them.
 _dur_col_valid = next((c for c in ["Duration_Mins", "Est_Duration_Mins", "Duration"] if c in sessions_df.columns), None)
@@ -680,7 +780,13 @@ with c3:
     )
 with c4:
     active_count = 0
-    if not latest.empty:
+    # Newest Summary row of each station (follows the Station filter), added together
+    if {"Station", "Charging_Bays"}.issubset(summary_df.columns):
+        _newest = summary_df.dropna(subset=["Station"]).groupby("Station").tail(1)
+        if _sel_station != "All Stations":
+            _newest = _newest[_newest["Station"] == _sel_station]
+        active_count = int(pd.to_numeric(_newest["Charging_Bays"], errors="coerce").fillna(0).sum())
+    elif not latest.empty:
         for col in ["Charging_Bays", "Status_Summary", "Bays_Status"]:
             if col in latest and pd.notna(latest[col]):
                 m = re.search(r"charging\s*[:\-]?\s*(\d+)", str(latest[col]), flags=re.I)
@@ -692,7 +798,7 @@ with c4:
                     break
                 except (ValueError, TypeError):
                     pass
-    if active_count == 0 and not bays_df.empty:
+    if active_count == 0 and "Station" not in summary_df.columns and not bays_df.empty:
         ts_col = next((c for c in ["Capture_Timestamp", "Timestamp", "Date"] if c in bays_df.columns), None)
         latest_bays = bays_df[bays_df[ts_col] == bays_df[ts_col].iloc[-1]] if ts_col else bays_df.iloc[-1:]
         status_col = next((c for c in ["Status", "Bay_Status", "State"] if c in latest_bays.columns), None)

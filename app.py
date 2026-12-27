@@ -655,6 +655,8 @@ if _sess_start_col and not sessions_df.empty:
 _station_options = []
 if "Station" in sessions_df.columns:
     _station_options = sorted(sessions_df["Station"].dropna().unique().tolist())
+if "Station" in summary_df.columns:   # list a station even before its first session
+    _station_options = sorted(set(_station_options) | set(summary_df["Station"].dropna().astype(str)))
 if "All Stations" not in _station_options:
     _station_options = ["All Stations"] + _station_options
 _default_station_idx = 0

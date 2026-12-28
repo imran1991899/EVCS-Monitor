@@ -642,7 +642,8 @@ latest = summary_df.iloc[-1] if not summary_df.empty else pd.Series()
 # The KPI cards (above the tabs) and the chart (inside tab 1) both use these
 # helpers, so every number follows the same filtered data.
 # ---------------------------------------------------------------------------
-# Avg. User / Day = total users in the selected range / number of calendar days in that range
+# Avg. User / Day = total users in the selected range / (calendar days in that range - NO_DATA_DAYS)
+NO_DATA_DAYS = 3   # days when no data was captured
 CAP_HOURS_AT_LAST_UPDATE = True  # today is only partly elapsed -> count hours only up to the last capture
 
 _sess_start_col = next((c for c in ["Start_Charge", "Start_Time", "Start"] if c in sessions_df.columns), None)
@@ -740,7 +741,7 @@ kpi_sessions_df = apply_filters(_valid_sessions, _sel_dr, _sel_station) if not _
 kpi_hours = range_hours(_sel_dr)
 kpi_total_users = len(kpi_sessions_df)
 kpi_avg_per_hour = (kpi_total_users / kpi_hours) if kpi_hours > 0 else None   # users per real hour
-kpi_avg_per_day = (kpi_total_users / range_days(_sel_dr)) if kpi_hours > 0 else None
+kpi_avg_per_day = (kpi_total_users / max(range_days(_sel_dr) - NO_DATA_DAYS, 1)) if kpi_hours > 0 else None
 
 c1, c2, c3, c4 = st.columns(4)
 

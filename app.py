@@ -133,6 +133,13 @@ MIN_VALID_DURATION_MINS = 3.0
 # (e.g. a charger shown grey in the system while it was still charging)
 MAX_DURATION_CAP_MINS = 50.0
 
+# Price per kWh shown in the KPI box (checked 30 Dec 2026). There is no live price feed, so edit here
+# when Gentari changes it, and confirm in the Gentari Go app.
+# Station name contains -> normal price, promo price, promo first day, promo last day
+STATION_PRICES = {
+    "KLIA 2": {"normal": 1.60, "promo": 1.20, "from": date(2026, 12, 8), "to": date(2027, 1, 8)},
+}
+
 # Remember when this full run started (used by the auto-refresh timer below)
 st.session_state["_last_full_run"] = time.time()
 
@@ -743,7 +750,7 @@ kpi_total_users = len(kpi_sessions_df)
 kpi_avg_per_hour = (kpi_total_users / kpi_hours) if kpi_hours > 0 else None   # users per real hour
 kpi_avg_per_day = (kpi_total_users / max(range_days(_sel_dr) - NO_DATA_DAYS, 1)) if kpi_hours > 0 else None
 
-c1, c2, c3, c4 = st.columns(4)
+c1, c2, c3, c4, c5 = st.columns([1, 1, 1.2, 1, 1])
 
 with c1:
     last_updated_raw = latest.get("Capture_Timestamp", latest.get("Timestamp", latest.get("Date", "N/A")))
@@ -782,6 +789,17 @@ with c3:
         unsafe_allow_html=True,
     )
 with c4:
+    price_label, price_text = "Current Price / kWh", "N/A"   # N/A = no checked price for this station
+    _price = next((p for key, p in STATION_PRICES.items() if key in str(_sel_station).upper()), None)
+    if _price:
+        _today_my = (datetime.now(timezone.utc) + pd.Timedelta(hours=8)).date()   # Malaysia date
+        if _price["from"] <= _today_my <= _price["to"]:
+            price_label = f"Price / kWh (Promo till {_price['to']:%d %b})"
+            price_text = f"RM {_price['promo']:.2f}"
+        else:
+            price_text = f"RM {_price['normal']:.2f}"
+    st.metric(price_label, price_text)
+with c5:
     active_count = 0
     # Newest Summary row of each station (follows the Station filter), added together
     if {"Station", "Charging_Bays"}.issubset(summary_df.columns):

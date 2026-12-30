@@ -128,7 +128,7 @@ LOCAL_EXCEL_PATH = Path(r"C:\Users\Hello\Documents\pythonTEST\gentari_charging_l
 AUTO_REFRESH_SECONDS = 60  # 1 minute
 
 # Sessions shorter than this are not valid (detection glitches / not a real charge) and are ignored everywhere
-MIN_VALID_DURATION_MINS = 3.0
+MIN_VALID_DURATION_MINS = 2.0
 # Sessions longer than this are still COUNTED, but their duration is cut at this value
 # (e.g. a charger shown grey in the system while it was still charging)
 MAX_DURATION_CAP_MINS = 50.0

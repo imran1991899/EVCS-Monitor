@@ -948,6 +948,66 @@ with tab1:
             )
             
             st.plotly_chart(fig, use_container_width=True)
+
+            # --- Daily pattern: total users per day, 18 Dec to latest data (follows Station) ---
+            st.subheader("Daily Total User Pattern")
+
+            day_start = pd.Timestamp(_default_range_start)
+            day_end = max(_last_data_ts.normalize(), day_start)
+            all_days = pd.date_range(day_start, day_end, freq="D")
+
+            day_sessions = s_df
+            day_captures = summary_df
+            if station_sel != "All Stations":
+                if "Station" in day_sessions.columns:
+                    day_sessions = day_sessions[day_sessions["Station"] == station_sel]
+                if "Station" in day_captures.columns:
+                    day_captures = day_captures[day_captures["Station"] == station_sel]
+
+            daily_counts = day_sessions.groupby(day_sessions["_start"].dt.normalize()).size().reindex(all_days, fill_value=0)
+
+            # A day with no session AND no capture means no data: leave a gap instead of showing 0
+            if "Capture_Timestamp" in day_captures.columns:
+                captured_days = pd.to_datetime(day_captures["Capture_Timestamp"], errors="coerce").dt.normalize()
+                daily_counts = daily_counts.where((daily_counts > 0) | daily_counts.index.isin(captured_days))
+
+            day_fig = go.Figure(
+                go.Scatter(
+                    x=all_days,
+                    y=daily_counts.values,
+                    mode="lines+markers+text",
+                    name="Total users per day",
+                    line=dict(color="#00ff66", width=2.5),
+                    marker=dict(size=7),
+                    text=["" if pd.isna(v) else f"{int(v):,}" for v in daily_counts.values],
+                    textposition="top center",
+                    textfont=dict(color="#b8ccb8", size=11),
+                    connectgaps=False,
+                    cliponaxis=False,
+                    hovertemplate="%{x|%a, %d %b %Y}<br><b>%{y} users</b><extra></extra>",
+                )
+            )
+            day_fig.update_layout(
+                template="plotly_dark",
+                plot_bgcolor="#050505",
+                paper_bgcolor="#050505",
+                margin=dict(l=50, r=20, t=30, b=50),
+                height=380,
+                showlegend=False,
+            )
+            day_fig.update_xaxes(
+                tickformat="%d %b<br>%a",
+                dtick=86400000 if len(all_days) <= 20 else None,
+                tickfont=dict(color="#b8ccb8", size=11),
+                showgrid=False,
+            )
+            day_fig.update_yaxes(
+                rangemode="tozero",
+                tickfont=dict(color="#b8ccb8", size=11),
+                gridcolor="#222222",
+            )
+            st.plotly_chart(day_fig, use_container_width=True)
+            st.caption(f"{day_end:%d %b} is counted up to the last capture, so it may still increase.")
             
         else:
             st.info("No valid session data found to build the charging sessions chart.")
